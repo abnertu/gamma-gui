@@ -6,10 +6,11 @@ from pathlib import Path
 
 from gamma_gui.config import Config
 from gamma_gui.core.catalog import Catalog, GameOnlyError
+from gamma_gui.core.errors import AppError
 from gamma_gui.core.guard import GameRunningError, running_programs
 from gamma_gui.core.install import Install, InstallError
-from gamma_gui.core.menus import MissingToolError
 from gamma_gui.core.presets import Library, stage
+from gamma_gui.core.reshade import Reshade
 from gamma_gui.core.save import ChangedOnDiskError
 from gamma_gui.core.settings import Key, Settings
 
@@ -48,6 +49,20 @@ def build_parser() -> argparse.ArgumentParser:
         actions.add_parser(name, parents=[root], help=text).add_argument("name", help="name of the preset")
 
     actions.add_parser("import", help="check a preset file and store a copy").add_argument("file", type=Path)
+    shaders = commands.add_parser("reshade", help="work with the ReShade presets and shaders")
+    steps = shaders.add_subparsers(dest="action", metavar="ACTION", required=True)
+    steps.add_parser("status", parents=[root], help="show the presets and the state of the files")
+    pack = steps.add_parser("import", parents=[root], help="copy presets, shaders and textures into the app")
+    pack.add_argument("folder", type=Path, help="folder of a mod or of a game")
+
+    for name, text in (
+        ("install", "add the files of the app to the game and select a preset"),
+        ("select", "select a preset"),
+    ):
+        steps.add_parser(name, parents=[root], help=text).add_argument("name", help="name of the preset")
+
+    steps.add_parser("repair", parents=[root], help="add missing files again and select the last preset")
+    steps.add_parser("remove", parents=[root], help="take the added files out of the game")
     commands.add_parser("backups", parents=[root], help="list the backups, oldest first")
     restore = commands.add_parser("restore", parents=[root], help="put both settings files back")
     restore.add_argument("backup", help="name of a backup")
@@ -154,9 +169,39 @@ def _apply(name: str, install: Install, library: Library, save: bool) -> None:
         print("nothing to change")
 
 
+def _reshade(arguments: argparse.Namespace) -> None:
+    reshade = Reshade(_install(arguments.root))
+
+    match arguments.action:
+        case "import":
+            reshade.import_pack(arguments.folder)
+        case "install":
+            reshade.install(arguments.name)
+        case "select":
+            reshade.select(arguments.name)
+        case "repair":
+            reshade.repair()
+        case "remove":
+            reshade.remove()
+
+    print(f"files of the app: {reshade.state.name.lower()}")
+
+    if holder := reshade.hidden_by:
+        print(f"the game reads the ReShade files of {holder}")
+
+    for preset in reshade.presets():
+        mark = "*" if preset.name == reshade.selected else " "
+        missing = f"  missing: {', '.join(preset.missing)}" if preset.missing else ""
+        print(f"{mark} {preset.name}{missing}")
+
+
 def _run(arguments: argparse.Namespace) -> None:
     if arguments.command == "preset":
         _preset(arguments)
+        return
+
+    if arguments.command == "reshade":
+        _reshade(arguments)
         return
 
     install = _install(arguments.root)
@@ -213,7 +258,7 @@ def main() -> int:
     except GameOnlyError as error:
         print(f"gamma-gui: change {error} in the game. Code of the game applies it", file=sys.stderr)
         return 1
-    except (InstallError, MissingToolError, ValueError, OSError) as error:
+    except (AppError, ValueError, OSError) as error:
         print(f"gamma-gui: {error}", file=sys.stderr)
         return 1
 

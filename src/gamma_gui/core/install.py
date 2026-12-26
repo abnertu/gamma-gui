@@ -12,7 +12,7 @@ class InstallError(AppError):
     """The folders do not hold a usable GAMMA install."""
 
 
-def _find_without_case(folder: Path, relative: str) -> Path | None:
+def find_without_case(folder: Path, relative: str) -> Path | None:
     """Find a file below the folder. The game runs on Windows rules, where case does not count."""
     exact = folder / relative
 
@@ -84,7 +84,7 @@ class Install:
     def find(self, relative: str) -> Path | None:
         """Return the copy of a file that the game reads, or None."""
         return next(
-            (path for folder in self._folders() if (path := _find_without_case(folder, relative))), None
+            (path for folder in self._folders() if (path := find_without_case(folder, relative))), None
         )
 
     def files(self, folder: str, suffix: str) -> list[Path]:
@@ -92,7 +92,7 @@ class Install:
         found: dict[str, Path] = {}
 
         for base in self._folders():
-            path = _find_without_case(base, folder)
+            path = find_without_case(base, folder)
 
             for file in path.iterdir() if path and path.is_dir() else ():
                 if file.suffix.lower() == suffix and file.is_file():
@@ -106,10 +106,14 @@ class Install:
 
         return file.relative_to(mods).parts[0] if file.is_relative_to(mods) else ""
 
-    def _folders(self) -> list[Path]:
+    def mod_folders(self) -> list[Path]:
+        """Return the folders that hide files of the game. The first one wins."""
         mods = self.gamma / "mods"
 
-        return [self.gamma / "overwrite", *(mods / name for name in self.enabled_mods()), self.anomaly]
+        return [self.gamma / "overwrite", *(mods / name for name in self.enabled_mods())]
+
+    def _folders(self) -> list[Path]:
+        return [*self.mod_folders(), self.anomaly]
 
     @staticmethod
     def _require(path: Path) -> Path:

@@ -16,6 +16,7 @@ from gamma_gui.core.save import ChangedOnDiskError
 from gamma_gui.core.settings import Settings
 from gamma_gui.i18n import LANGUAGES, Translator
 from gamma_gui.ui.presets import PresetsPage
+from gamma_gui.ui.reshade import ReshadePage
 from gamma_gui.ui.settings import SettingsPage
 from gamma_gui.ui.setup import SetupPage
 
@@ -32,6 +33,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.catalog = catalog
         self._settings_page: SettingsPage | None = None
         self._presets_page: PresetsPage | None = None
+        self._reshade_page: ReshadePage | None = None
 
         self._stack = Adw.ViewStack()
         self._switcher = Adw.ViewSwitcher(stack=self._stack, policy=Adw.ViewSwitcherPolicy.WIDE)
@@ -131,6 +133,8 @@ class MainWindow(Adw.ApplicationWindow):
         self._stack.add_titled_with_icon(
             self._presets_page, "presets", translate("Presets"), "view-list-symbolic"
         )
+        self._reshade_page = ReshadePage(catalog.settings.install, translate, self._tell, self._notify)
+        self._stack.add_titled_with_icon(self._reshade_page, "reshade", "ReShade", "image-x-generic-symbolic")
         self._header.set_title_widget(self._switcher)
         self._view.set_content(self._stack)
         self._interrupted.set_revealed(catalog.settings.interrupted is not None)
@@ -186,9 +190,7 @@ class MainWindow(Adw.ApplicationWindow):
             self._tell(translate("The settings were not saved"), explain(error, self._translate))
         else:
             self._refresh()
-            self._toasts.add_toast(
-                Adw.Toast(title=translate("Saved. The next start of the game uses the values."))
-            )
+            self._notify(translate("Saved. The next start of the game uses the values."))
 
             return True
 
@@ -213,7 +215,12 @@ class MainWindow(Adw.ApplicationWindow):
 
         self._interrupted.set_revealed(False)
         self._refresh()
-        self._toasts.add_toast(Adw.Toast(title=self._translate("Restored.")))
+        self._notify(self._translate("Restored."))
+
+    def _notify(self, text: str) -> None:
+        # Only the newest message is of use, so it takes the place of the one before.
+        self._toasts.dismiss_all()
+        self._toasts.add_toast(Adw.Toast(title=text))
 
     def _tell(self, title: str, text: str) -> None:
         dialog = Adw.AlertDialog(heading=title, body=text)

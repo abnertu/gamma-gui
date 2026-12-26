@@ -2,8 +2,9 @@
 name = "gamma-gui"
 version = "0.1.0"
 description = "Configure S.T.A.L.K.E.R. GAMMA on Linux without starting the game."
-license = "GPL-3.0-only"
-license-files = ["LICENSE"]
+# The code has the GPL. Some shaders keep the licenses of their projects.
+license = "GPL-3.0-only AND MIT AND CC0-1.0"
+license-files = ["LICENSE", "src/gamma_gui/*/licenses/*.txt"]
 requires-python = ">=3.14"
 # It builds against the GTK and libadwaita of the system.
 dependencies = ["pygobject>=3.50,<4"]

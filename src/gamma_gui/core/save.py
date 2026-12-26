@@ -51,6 +51,11 @@ def replace_file(path: Path, data: bytes) -> None:
     _sync(path.parent)
 
 
+def remove_leftover(path: Path) -> None:
+    """Remove what a stopped ``replace_file`` left beside the file."""
+    _temporary(path).unlink(missing_ok=True)
+
+
 class Journal:
     """Record a save of several files, so that the next start can see whether it finished."""
 

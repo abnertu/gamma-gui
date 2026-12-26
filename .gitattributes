@@ -1,0 +1,5 @@
+# Files from other projects, and presets in the format that ReShade writes. They stay byte for byte.
+src/gamma_gui/*/licenses/** -text -whitespace
+src/gamma_gui/reshade/reshade-presets/** -text -whitespace
+src/gamma_gui/reshade/reshade-shaders/** -text -whitespace
+src/gamma_gui/reshade/reshade-shaders/Shaders/ZoneLocalContrast.fx text whitespace
