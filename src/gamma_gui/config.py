@@ -1,0 +1,42 @@
+"""The settings of the app itself, stored in ``$XDG_CONFIG_HOME/gamma-gui/config.json``."""
+
+import json
+import os
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+from gamma_gui.i18n import DEFAULT_LANGUAGE, LANGUAGES
+
+
+def config_path() -> Path:
+    """Return the path of the configuration file."""
+    base = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
+
+    return Path(base) / "gamma-gui" / "config.json"
+
+
+@dataclass
+class Config:
+    """The settings that the user can change in the app."""
+
+    language: str = DEFAULT_LANGUAGE
+
+    @classmethod
+    def load(cls) -> Config:
+        """Read the file. A missing or damaged file gives the defaults."""
+        try:
+            data = json.loads(config_path().read_text(encoding="utf-8"))
+        except OSError, ValueError:
+            return cls()
+
+        language = data.get("language") if isinstance(data, dict) else None
+
+        return cls(language=language if language in LANGUAGES else DEFAULT_LANGUAGE)
+
+    def save(self) -> None:
+        """Replace the file in one step, so that a crash cannot leave half of it."""
+        path = config_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(asdict(self), indent=2) + "\n", encoding="utf-8")
+        temporary.replace(path)

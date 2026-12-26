@@ -1,0 +1,55 @@
+[project]
+name = "gamma-gui"
+version = "0.1.0"
+description = "Configure S.T.A.L.K.E.R. GAMMA on Linux without starting the game."
+license = "GPL-3.0-only"
+license-files = ["LICENSE"]
+requires-python = ">=3.14"
+# It builds against the GTK and libadwaita of the system.
+dependencies = ["pygobject>=3.50,<4"]
+
+[project.scripts]
+gamma-gui = "gamma_gui.app:main"
+
+[dependency-groups]
+dev = [
+  "mypy>=2.5,<3",
+  "pygobject-stubs>=2.20,<3",
+  "pytest>=9.2,<10",
+  "ruff>=0.17,<0.18",
+  "rumdl>=0.4,<0.5",
+  "taplo>=0.9,<0.10",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py314"
+# A copy from the code-quality skill. Replace it as a whole, never edit it.
+extend-exclude = ["scripts/blank-lines.py"]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF"]
+# The formatter owns the line length.
+ignore = ["E501"]
+# Full-width punctuation belongs to the Traditional Chinese text.
+allowed-confusables = ["，", "：", "？", "！", "（", "）", "；"]
+
+[tool.ruff.lint.per-file-ignores]
+# gi.require_version must run before the import of each GTK module.
+"src/gamma_gui/app.py" = ["E402"]
+
+[tool.mypy]
+python_version = "3.14"
+strict = true
+files = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.rumdl]
+# One sentence stays on one line.
+disable = ["MD013"]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
