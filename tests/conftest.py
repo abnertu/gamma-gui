@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from gamma_gui.core import settings
+from gamma_gui.core import reshade, settings, transfer
 from gamma_gui.core.guard import RunningPrograms
 from gamma_gui.core.install import Install
 
@@ -44,7 +44,9 @@ def install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Install:
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     # The developer can play while the tests run.
-    monkeypatch.setattr(settings, "running_programs", lambda: RunningPrograms(game=False, organizer=False))
+    for module in (settings, transfer, reshade):
+        monkeypatch.setattr(module, "running_programs", lambda: RunningPrograms(game=False, organizer=False))
+
     root = tmp_path / "game"
     write(root / "anomaly/appdata/user.ltx", USER)
     write(root / "gamma/mods/Values" / VALUES, AXR)

@@ -56,7 +56,17 @@ The page `ReShade` adds the files of the app to the ReShade that GAMMA installs:
 
 The list also shows the presets of GAMMA. The app names each shader or texture that a preset does not find.
 
+The part `ReShade of GAMMA` compares the ReShade in the game with the copy that GAMMA keeps. It adds missing files or installs ReShade again. Your edited presets and replaced files are kept. It does not update ReShade.
+
 If a mod in Mod Organizer 2 holds ReShade files, turn it off first. The game reads the files of the mod instead.
+
+### Move to another computer
+
+1. On the old computer, select `Export all settings…` in the menu of the title bar. The app writes one ZIP file.
+2. On the new computer, install GAMMA and start it one time.
+3. Select `Import all settings…`. The app lists each change before it writes.
+
+The file holds the settings, the key bindings, your presets and your ReShade files. It does not hold saved games. The settings of the screen, the graphics card and the sound device stay as they are, unless you turn on their switch.
 
 ## Use the command line
 
@@ -78,7 +88,7 @@ The app keeps its own files in these folders. A set `XDG_CONFIG_HOME`, `XDG_STAT
 | Folder | Content |
 |---|---|
 | `~/.config/gamma-gui` | [configuration](docs/reference/configuration.md) and your presets |
-| `~/.local/state/gamma-gui` | backups, the list of added ReShade files and the places of the game |
+| `~/.local/state/gamma-gui` | backups, the list of added ReShade files, the files that a reinstall replaced (`reshade/replaced`) and the places of the game |
 | `~/.local/share/gamma-gui` | ReShade files that you imported or edited |
 | `~/.cache/gamma-gui` | menus of the mods, read again when it is missing |
 

@@ -1,6 +1,7 @@
 """The main window: load the install, show the pages and save the changes."""
 
 from collections.abc import Callable
+from datetime import date
 from pathlib import Path
 from threading import Thread
 
@@ -9,16 +10,18 @@ from gi.repository import Adw, Gio, GLib, Gtk
 from gamma_gui.config import Config
 from gamma_gui.core.backups import Backup
 from gamma_gui.core.catalog import Catalog
-from gamma_gui.core.errors import explain
+from gamma_gui.core.errors import AppError, explain
 from gamma_gui.core.guard import GameRunningError, running_programs
 from gamma_gui.core.install import Install
 from gamma_gui.core.save import ChangedOnDiskError
 from gamma_gui.core.settings import Settings
+from gamma_gui.core.transfer import Import, ImportPlan, export_settings
 from gamma_gui.i18n import LANGUAGES, Translator
 from gamma_gui.ui.presets import PresetsPage
 from gamma_gui.ui.reshade import ReshadePage
 from gamma_gui.ui.settings import SettingsPage
 from gamma_gui.ui.setup import SetupPage
+from gamma_gui.ui.transfer import ImportDialog
 
 _GAME_CHECK_SECONDS = 5
 
@@ -38,6 +41,13 @@ class MainWindow(Adw.ApplicationWindow):
         self._change_folder = Gio.SimpleAction(name="change-folder", enabled=False)
         self._change_folder.connect("activate", self._on_change_folder)
         self.add_action(self._change_folder)
+
+        self._export = Gio.SimpleAction(name="export", enabled=False)
+        self._export.connect("activate", lambda *_: self._settle_changes(self._choose_export))
+        self.add_action(self._export)
+        self._import = Gio.SimpleAction(name="import", enabled=False)
+        self._import.connect("activate", lambda *_: self._settle_changes(self._choose_import))
+        self.add_action(self._import)
 
         self._stack = Adw.ViewStack()
         self._switcher = Adw.ViewSwitcher(stack=self._stack, policy=Adw.ViewSwitcherPolicy.WIDE)
@@ -93,7 +103,11 @@ class MainWindow(Adw.ApplicationWindow):
         for code, label in LANGUAGES.items():
             languages.append(label, f"app.language::{code}")
 
+        transfer = Gio.Menu()
+        transfer.append(self._translate("Export all settings…"), "win.export")
+        transfer.append(self._translate("Import all settings…"), "win.import")
         menu = Gio.Menu()
+        menu.append_section(None, transfer)
         menu.append(self._translate("Change the game folder…"), "win.change-folder")
         menu.append_section(self._translate("Language"), languages)
 
@@ -110,13 +124,126 @@ class MainWindow(Adw.ApplicationWindow):
             install = self.catalog.settings.install
             self._settle_changes(lambda: self._show_setup(install, ""))
 
+    def _enable_actions(self, enabled: bool) -> None:
+        for action in (self._change_folder, self._export, self._import):
+            action.set_enabled(enabled)
+
+    def _choose_export(self) -> None:
+        name = f"gamma-settings-{date.today().isoformat()}.zip"
+        dialog = Gtk.FileDialog(title=self._translate("Export all settings"), initial_name=name)
+
+        def chosen(_: object, result: Gio.AsyncResult) -> None:
+            try:
+                path = dialog.save_finish(result).get_path()
+            except GLib.Error:
+                # The user closed the dialog.
+                return
+
+            if path:
+                self.export_to(Path(path))
+
+        dialog.save(self, None, chosen)
+
+    def export_to(self, path: Path) -> None:
+        """Write all settings to a file. The file dialog asked before it replaces one."""
+        translate = self._translate
+
+        if self.catalog is None:
+            return
+
+        try:
+            complete = export_settings(self.catalog.settings.install, path, replace_target=True)
+        except (AppError, OSError) as error:
+            self._tell(translate("The settings were not exported"), explain(error, translate))
+            return
+
+        notes = []
+
+        if running_programs().game:
+            notes.append(translate("The game runs. It writes its last changes only when it closes."))
+
+        if not complete:
+            notes.append(
+                translate(
+                    "The copy of GAMMA is missing, so shaders that you put in the game folder are not in the export."
+                )
+            )
+
+        if notes:
+            self._tell(translate("Exported."), "\n\n".join(notes))
+        else:
+            self._notify(translate("Exported."))
+
+    def _choose_import(self) -> None:
+        dialog = Gtk.FileDialog(title=self._translate("Import all settings"))
+
+        def chosen(_: object, result: Gio.AsyncResult) -> None:
+            try:
+                path = dialog.open_finish(result).get_path()
+            except GLib.Error:
+                # The user closed the dialog.
+                return
+
+            if path:
+                self.import_from(Path(path))
+
+        dialog.open(self, None, chosen)
+
+    def import_from(self, path: Path) -> None:
+        """Show what a file changes. The dialog imports it after the user agrees."""
+        translate = self._translate
+
+        if self.catalog is None:
+            return
+
+        try:
+            work = Import(self.catalog, path)
+            dialog = ImportDialog(
+                self.catalog, work, translate, lambda *choice: self._finish_import(work, *choice)
+            )
+        except (AppError, OSError) as error:
+            self._tell(translate("The settings were not imported"), explain(error, translate))
+        else:
+            dialog.present(self)
+
+    def _finish_import(self, work: Import, plan: ImportPlan, devices: bool, reshade: bool) -> None:
+        translate = self._translate
+        title = translate("The settings were not imported")
+
+        try:
+            result = work.apply(plan, devices, reshade)
+        except GameRunningError:
+            self._tell(
+                translate("Close the game first"),
+                translate("The game writes its settings when it closes, and would overwrite your changes."),
+            )
+        except ChangedOnDiskError:
+            self._tell(title, translate("Another program changed the settings. Open the import again."))
+        except (AppError, OSError) as error:
+            self._tell(title, explain(error, translate))
+        else:
+            if result.reshade_error:
+                text = translate("Solve this, for example on the ReShade page, then import the file again.")
+                self._tell(
+                    translate("The settings are imported, but the ReShade preset is not active"),
+                    f"{explain(result.reshade_error, translate)}\n\n{text}",
+                )
+            else:
+                self._notify(translate("Imported. The next start of the game uses the values."))
+
+        # Files can be new also after a failure.
+        self._refresh()
+
+        if self._reshade_page:
+            self._reshade_page.refresh()
+
     def _leave_pages(self) -> None:
-        self._change_folder.set_enabled(False)
+        self._enable_actions(False)
         self._header.set_title_widget(self._title)
         self._bar.set_reveal_child(False)
 
     def _show_pages(self) -> None:
-        self._change_folder.set_enabled(True)
+        self._enable_actions(True)
         self._header.set_title_widget(self._switcher)
         self._view.set_content(self._stack)
         self._update_bar()

@@ -8,13 +8,13 @@ import re
 import tomllib
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from enum import Enum
 from pathlib import Path
 
 from gamma_gui.config import config_path
 from gamma_gui.core.backups import Backup
-from gamma_gui.core.catalog import Catalog, GameOnlyError, Option
+from gamma_gui.core.catalog import Catalog, GameOnlyError, Option, Skip
 from gamma_gui.core.errors import AppError
+from gamma_gui.core.save import replace_file
 from gamma_gui.core.settings import Key
 
 _AREAS = ("options", "mcm", "user")
@@ -35,14 +35,6 @@ class PresetError(AppError, ValueError):
 
 class UnsavedChangesError(Exception):
     """Changes wait for a save, and a preset must not save them too."""
-
-
-class Skip(Enum):
-    """Why a value of a preset has no effect."""
-
-    MISSING = "this install does not have it"
-    GAME_ONLY = "it can only be changed in the game"
-    INVALID = "the option does not accept the value"
 
 
 @dataclass(frozen=True)
@@ -77,11 +69,11 @@ class Preset:
 
 @dataclass(frozen=True)
 class Change:
-    """One value before and after a change. An option shows the values of its menu."""
+    """One value before and after a change. An option shows the values of its menu. None means no value."""
 
     key: Key
     old: str | None
-    new: str
+    new: str | None
 
 
 @dataclass(frozen=True)
@@ -90,6 +82,13 @@ class Plan:
 
     changes: list[Change] = field(default_factory=list)
     skipped: dict[Key, Skip] = field(default_factory=dict)
+
+
+def file_name(name: str) -> str:
+    """Return the file name for the name of a preset."""
+    slug = re.sub(r"[^\w]+", "-", name.lower()).strip("-_")[:60] or "preset"
+
+    return f"{slug}.toml"
 
 
 def _quote(text: str) -> str:
@@ -148,12 +147,16 @@ class Library:
         # The files that are not presets, for example after a manual edit.
         self.damaged: dict[Path, Exception] = {}
 
+    def files(self) -> list[Path]:
+        """Return the files of the app, then the files of the user."""
+        return [*sorted(_SHIPPED.glob("*.toml")), *sorted(self.folder.glob("*.toml"))]
+
     def presets(self) -> list[Preset]:
         """Return the presets of the app, then the presets of the user."""
         self.damaged = {}
         found = []
 
-        for path in [*sorted(_SHIPPED.glob("*.toml")), *sorted(self.folder.glob("*.toml"))]:
+        for path in self.files():
             try:
                 found.append(parse(path.read_text("utf-8"), path))
             except (OSError, ValueError) as error:
@@ -163,16 +166,23 @@ class Library:
 
     def add(self, preset: Preset) -> Path:
         """Store a preset. Raise a FileExistsError if the name is in use."""
-        slug = re.sub(r"[^\w]+", "-", preset.name.lower()).strip("-_")[:60] or "preset"
-        path = self.folder / f"{slug}.toml"
+        name = file_name(preset.name)
 
-        if path.name in {other.path.name for other in self.presets() if other.path}:
+        if name in {path.name for path in self.files()}:
             raise FileExistsError(preset.name)
 
-        self.folder.mkdir(parents=True, exist_ok=True)
+        return self.store(name, preset.render().encode())
 
-        with path.open("x", encoding="utf-8", newline="\n") as file:
-            file.write(preset.render())
+    def store(self, name: str, data: bytes) -> Path:
+        """Store the content of a new preset file."""
+        self.folder.mkdir(parents=True, exist_ok=True)
+        path = self.folder / name
+
+        if path.exists():
+            raise FileExistsError(name)
+
+        # A stop must not leave a part of the file, because the part can be a valid preset too.
+        replace_file(path, data)
 
         return path
 
@@ -246,15 +256,19 @@ def differences(catalog: Catalog, backup: Backup) -> list[Change]:
     for key in catalog.changed(backup):
         option = catalog.owner(key)
 
+        if settings.get(key) is None:
+            # An import removed the binding, and a preset can only set values.
+            continue
+
         if option is None:
-            change = Change(key, then(key), settings.get(key) or "")
+            change = Change(key, then(key), settings.get(key))
         elif option.game_only:
             continue
         else:
-            change = Change(option.key, catalog.value(option, then), catalog.value(option) or "")
+            change = Change(option.key, catalog.value(option, then), catalog.value(option))
 
         # A preset is a UTF-8 file, and a console value can hold bytes that are no text.
-        if change.old != change.new and change.new.isprintable():
+        if change.old != change.new and (change.new or "").isprintable():
             found[change.key] = change
 
     return list(found.values())

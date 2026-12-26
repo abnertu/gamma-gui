@@ -28,7 +28,8 @@ def _temporary(path: Path) -> Path:
     return path.with_name(f".{path.name}.gamma-gui")
 
 
-def _sync(path: Path) -> None:
+def sync(path: Path) -> None:
+    """Wait until a file or the names in a folder are on the disk."""
     descriptor = os.open(path, os.O_RDONLY)
 
     try:
@@ -46,9 +47,9 @@ def replace_file(path: Path, data: bytes) -> None:
     if path.exists():
         shutil.copymode(path, temporary)
 
-    _sync(temporary)
+    sync(temporary)
     temporary.replace(path)
-    _sync(path.parent)
+    sync(path.parent)
 
 
 def remove_leftover(path: Path) -> None:

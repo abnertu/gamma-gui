@@ -4,6 +4,7 @@ import pytest
 from conftest import AXR, USER
 
 from gamma_gui.core.install import Install
+from gamma_gui.core.ltx import OptionsFile
 from gamma_gui.core.save import ChangedOnDiskError
 from gamma_gui.core.settings import Key, Settings
 
@@ -68,3 +69,17 @@ def test_save_refuses_a_file_that_was_changed_on_disk(install: Install) -> None:
 
     assert settings.user.path.read_bytes() == USER
     assert b"= 70" in settings.axr.path.read_bytes()
+
+
+def test_many_new_keys_get_the_same_places_as_one_after_the_other(install: Install) -> None:
+    keys = ["zz/last", "a/first", "a/second", "Upper/z", "b/a", "m/\u0436"]
+    new = (
+        {("mcm", key): "1" for key in keys} | {("other", key): "2" for key in keys} | {("options", "a"): "3"}
+    )
+    one, many = OptionsFile.read(install.axr_options), OptionsFile.read(install.axr_options)
+
+    for (section, key), value in new.items():
+        one.set(section, key, value)
+
+    many.update(new)
+    assert many.render() == one.render()

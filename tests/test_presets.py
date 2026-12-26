@@ -6,13 +6,12 @@ import pytest
 from conftest import AXR, USER, write
 from menus import add_menus, load
 
-from gamma_gui.core.catalog import Catalog
+from gamma_gui.core.catalog import Catalog, Skip
 from gamma_gui.core.install import Install
 from gamma_gui.core.presets import (
     Library,
     Preset,
     PresetError,
-    Skip,
     UnsavedChangesError,
     differences,
     parse,
@@ -118,7 +117,7 @@ def test_create_stores_the_ticked_changes(install: Install, catalog: Catalog) ->
     }
 
     library = Library()
-    values = {change.key: change.new for change in found if change.key.area != "user"}
+    values = {change.key: change.new or "" for change in found if change.key.area != "user"}
     path = library.add(Preset('My "best" / 設定', "", values))
     assert path.parent == library.folder
     assert [preset.values for preset in Library().presets() if not preset.shipped] == [values]

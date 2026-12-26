@@ -53,6 +53,15 @@ class Install:
         return identify(self.anomaly, self.gamma)
 
     @property
+    def reshade_copy(self) -> Path | None:
+        """The folder with the ReShade files as GAMMA installs them, or None."""
+        folder = find_without_case(
+            self.gamma, ".Grok's Modpack Installer/G.A.M.M.A/modpack_patches/bin/dxgi.dll"
+        )
+
+        return folder.parent if folder else None
+
+    @property
     def user_ltx(self) -> Path:
         """The file with the console commands."""
         return self._require(self.anomaly / "appdata/user.ltx")

@@ -28,6 +28,21 @@ def is_storable(text: str) -> bool:
     return not re.search(r"[\r\n]", text)
 
 
+UNPRINTABLE = re.compile("[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ud800-\udfff]")
+
+
+def printable(text: str) -> str:
+    """Return the text for the screen. What is no text, or controls a terminal or its direction, shows as a number."""
+    return UNPRINTABLE.sub(_escape, text)
+
+
+def _escape(found: re.Match[str]) -> str:
+    number = ord(found[0])
+
+    # Python stands for a byte that is no text with a number from U+DC80.
+    return f"\\x{number & 0xFF:02x}" if number < 0x100 or number >= 0xDC80 else f"\\u{number:04x}"
+
+
 class LtxFile(ABC):
     """The lines of one file, with an index of the values by section and key."""
 
@@ -63,20 +78,34 @@ class LtxFile(ABC):
 
     def set(self, section: str, key: str, value: str) -> None:
         """Change the value, or add the key at the place where the game would write it."""
-        if not is_storable(key + value):
+        self.update({(section, key): value})
+
+    def update(self, values: dict[tuple[str, str], str]) -> None:
+        """Set many values, by section and key. One index update makes this fast for thousands of new keys."""
+        if not all(is_storable(key + value) for (_, key), value in values.items()):
             raise ValueError("a setting is one line of text in the encoding of the game (windows-1251)")
 
-        if self.get(section, key) == value:
-            return
+        new = {}
 
+        for (section, key), value in values.items():
+            line = self._index.get((section, key))
+
+            if line is None:
+                new[section, key] = value
+            elif self.get(section, key) != value:
+                self._lines[line] = self._replace(self._lines[line], key, value)
+
+        if new:
+            self._insert(new)
+            self._reindex()
+
+    def remove(self, section: str, key: str) -> None:
+        """Remove the line of the key."""
         line = self._index.get((section, key))
 
         if line is not None:
-            self._lines[line] = self._replace(self._lines[line], key, value)
-            return
-
-        self._insert(section, key, value)
-        self._reindex()
+            del self._lines[line]
+            self._reindex()
 
     @abstractmethod
     def _reindex(self) -> None: ...
@@ -88,7 +117,7 @@ class LtxFile(ABC):
     def _replace(self, line: str, key: str, value: str) -> str: ...
 
     @abstractmethod
-    def _insert(self, section: str, key: str, value: str) -> None: ...
+    def _insert(self, values: dict[tuple[str, str], str]) -> None: ...
 
 
 def _ending(line: str) -> str:
@@ -114,11 +143,11 @@ class ConsoleFile(LtxFile):
     def _replace(self, line: str, key: str, value: str) -> str:
         return f"{key} {value}".rstrip() + _ending(line)
 
-    def _insert(self, section: str, key: str, value: str) -> None:
+    def _insert(self, values: dict[tuple[str, str], str]) -> None:
         if self._lines and not _ending(self._lines[-1]):
             self._lines[-1] += _NEWLINE
 
-        self._lines.append(self._replace(_NEWLINE, key, value))
+        self._lines += [self._replace(_NEWLINE, key, value) for (_, key), value in values.items()]
 
 
 class OptionsFile(LtxFile):
@@ -142,14 +171,30 @@ class OptionsFile(LtxFile):
     def _replace(self, line: str, key: str, value: str) -> str:
         return (line.split("=", 1)[0] + f"= {value}").rstrip() + _ending(line)
 
-    def _insert(self, section: str, key: str, value: str) -> None:
-        line = self._replace(f"        {key:<32} ={_NEWLINE}", key, value)
+    def _insert(self, values: dict[tuple[str, str], str]) -> None:
+        added: dict[int, list[str]] = {}
+        end: list[str] = []
 
-        if section not in self._sections:
-            self._lines += [f"[{section}]{_NEWLINE}", line, f" {_NEWLINE}"]
-            return
+        for section in dict.fromkeys(section for section, _ in values):
+            present = self.keys(section)
+            order = [_encode(key) for key in present]
+            lines = [f"[{section}]{_NEWLINE}"]
 
-        keys = self.keys(section)
-        position = bisect_left([_encode(other) for other in keys], _encode(key))
-        after = self._index[section, keys[position - 1]] if position else self._sections[section]
-        self._lines.insert(after + 1, line)
+            for key in sorted((key for name, key in values if name == section), key=_encode):
+                line = self._replace(f"        {key:<32} ={_NEWLINE}", key, values[section, key])
+                position = bisect_left(order, _encode(key))
+                before = (
+                    self._index[section, present[position - 1]] if position else self._sections.get(section)
+                )
+
+                if before is None:
+                    lines.append(line)
+                else:
+                    added.setdefault(before, []).append(line)
+
+            if section not in self._sections:
+                end += [*lines, f" {_NEWLINE}"]
+
+        self._lines = [
+            text for number, line in enumerate(self._lines) for text in (line, *added.get(number, ()))
+        ] + end

@@ -4,7 +4,7 @@
 
 - The game owns its settings files while it runs. The app writes them only while the game is closed.
 - Mod Organizer 2 owns the state and the order of mods. The app reads `modlist.txt`, and only a GAMMA update writes it.
-- GAMMA owns `ReShade.ini`. The app changes only the line `PresetPath`, so the hotkeys and paths of the user stay.
+- GAMMA owns `ReShade.ini`. The app changes only the line `PresetPath`, so the hotkeys and paths of the user stay. Two actions write the whole file of GAMMA: `add-missing` when the file is missing, and `reinstall` also when it is damaged.
 
 ## Code
 

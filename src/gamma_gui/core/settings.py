@@ -69,6 +69,21 @@ class Settings:
         """Change a value in memory."""
         self._file(key.area).set(self._section(key.area), key.name, value)
 
+    def update(self, values: dict[Key, str]) -> None:
+        """Change many values in memory."""
+        for file in self._files:
+            file.update(
+                {
+                    (self._section(key.area), key.name): value
+                    for key, value in values.items()
+                    if self._file(key.area) is file
+                }
+            )
+
+    def remove(self, key: Key) -> None:
+        """Remove a value in memory. The game then uses its own default."""
+        self._file(key.area).remove(self._section(key.area), key.name)
+
     def reader(self, backup: Backup) -> Callable[[Key], str | None]:
         """Return a function that gives the values of a backup."""
         user, axr = self._open(backup)
@@ -80,7 +95,8 @@ class Settings:
         found = []
 
         for file, original in zip(self._files, self._open(since) if since else self._saved, strict=True):
-            for section, name in file.places():
+            # A removed value is only in the original.
+            for section, name in dict.fromkeys([*file.places(), *original.places()]):
                 old, new = original.get(section, name), file.get(section, name)
 
                 if old != new:

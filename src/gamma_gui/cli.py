@@ -1,7 +1,9 @@
 """The command line. Without a command, the desktop app starts."""
 
 import argparse
+import shlex
 import sys
+from collections import Counter
 from pathlib import Path
 
 from gamma_gui.config import Config
@@ -9,10 +11,13 @@ from gamma_gui.core.catalog import Catalog, GameOnlyError
 from gamma_gui.core.errors import AppError
 from gamma_gui.core.guard import GameRunningError, running_programs
 from gamma_gui.core.install import Install, InstallError
+from gamma_gui.core.ltx import printable
 from gamma_gui.core.presets import Library, stage
+from gamma_gui.core.reinstall import Original, Reinstalled
 from gamma_gui.core.reshade import Reshade
 from gamma_gui.core.save import ChangedOnDiskError
 from gamma_gui.core.settings import Key, Settings
+from gamma_gui.core.transfer import Import, export_settings
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -62,7 +67,26 @@ def build_parser() -> argparse.ArgumentParser:
         steps.add_parser(name, parents=[root], help=text).add_argument("name", help="name of the preset")
 
     steps.add_parser("repair", parents=[root], help="add missing files again and select the last preset")
+    steps.add_parser(
+        "add-missing", parents=[root], help="add the missing ReShade files from the copy that GAMMA keeps"
+    )
+    steps.add_parser(
+        "reinstall", parents=[root], help="replace the changed ReShade files too, and keep the old ones"
+    )
     steps.add_parser("remove", parents=[root], help="take the added files out of the game")
+    export = commands.add_parser("export", parents=[root], help="write all settings to one ZIP file")
+    export.add_argument("file", type=Path, help="path of the new file")
+    load = commands.add_parser("import", parents=[root], help="read all settings from an export")
+    load.add_argument("file", type=Path, help="path of the export")
+    load.add_argument("--preview", action="store_true", help="only list each change")
+    load.add_argument(
+        "--devices",
+        action="store_true",
+        help="also import the settings of the screen, graphics and sound devices",
+    )
+    load.add_argument(
+        "--no-reshade", action="store_true", help="do not add ReShade files to the game or select a preset"
+    )
     commands.add_parser("backups", parents=[root], help="list the backups, oldest first")
     restore = commands.add_parser("restore", parents=[root], help="put both settings files back")
     restore.add_argument("backup", help="name of a backup")
@@ -171,10 +195,35 @@ def _apply(name: str, install: Install, library: Library, save: bool) -> None:
         print("nothing to change")
 
 
+def _print_reinstall(result: Reinstalled, root: Path | None) -> None:
+    if result.folder:
+        print(f"replaced files: {result.folder}")
+
+    for name in result.edited:
+        print(f"your edited preset is now: {name}")
+
+    if result.inactive:
+        command = [
+            "gamma-gui",
+            "reshade",
+            "install",
+            result.inactive,
+            *(["--root", str(root)] if root else []),
+        ]
+        print(f"the game uses the version of GAMMA. To use yours: {shlex.join(command)}")
+
+
 def _reshade(arguments: argparse.Namespace) -> None:
     reshade = Reshade(_install(arguments.root))
 
+    original = Original(reshade)
+
     match arguments.action:
+        case "add-missing":
+            for name in original.add_missing():
+                print(f"added: {name}")
+        case "reinstall":
+            _print_reinstall(original.reinstall(), arguments.root)
         case "import":
             reshade.import_pack(arguments.folder)
         case "install":
@@ -188,6 +237,17 @@ def _reshade(arguments: argparse.Namespace) -> None:
 
     print(f"files of the app: {reshade.state.name.lower()}")
 
+    if not original.available:
+        print("the copy of ReShade that GAMMA keeps is missing, so its files cannot be checked")
+
+    found = original.check()
+
+    for name in found.missing:
+        print(f"missing file of ReShade: {name}")
+
+    for name in found.changed:
+        print(f"differs from GAMMA: {name}")
+
     if holder := reshade.hidden_by:
         print(f"the game reads the ReShade files of {holder}")
 
@@ -195,6 +255,68 @@ def _reshade(arguments: argparse.Namespace) -> None:
         mark = "*" if preset.name == reshade.selected else " "
         missing = f"  missing: {', '.join(preset.missing)}" if preset.missing else ""
         print(f"{mark} {preset.name}{missing}")
+
+
+def _export(install: Install, file: Path) -> None:
+    complete = export_settings(install, file)
+    print(file)
+
+    if running_programs().game:
+        print("the game runs. It writes its last changes only when it closes")
+
+    if not complete:
+        print(
+            "the copy of GAMMA is missing, so shaders that you put in the game folder are not in the export"
+        )
+
+
+def _import(install: Install, arguments: argparse.Namespace) -> None:
+    catalog = Catalog.load(Settings.load(install))
+    work = Import(catalog, arguments.file)
+    plan = work.plan(arguments.devices)
+
+    if arguments.preview:
+        for change in plan.changes:
+            mark = f"  ({plan.marked[change.key].value})" if change.key in plan.marked else ""
+            old, new = ("none" if value is None else printable(value) for value in (change.old, change.new))
+            print(f"{printable(str(change.key))}: {old} -> {new}{mark}")
+
+    # The values are personal data, so the import itself prints only counts.
+    for area, count in sorted(Counter(change.key.area for change in plan.changes).items()):
+        print(f"changed values of {area}: {count}")
+
+    for name in [*plan.presets, *plan.files]:
+        print(f"new file: {name}")
+
+    for name in plan.kept:
+        print(f"kept, because this install has another version: {name}")
+
+    for key in plan.unknown:
+        print(f"skipped, unknown command: {printable(key.name)}")
+
+    for change in plan.devices:
+        print(f"skipped, setting of a device: {change.key}")
+
+    if arguments.preview:
+        if plan.reshade:
+            print(f"ReShade preset: {plan.reshade}")
+
+        return
+
+    result = work.apply(plan, arguments.devices, not arguments.no_reshade)
+
+    if result.saved:
+        print(f"saved. To undo the values: gamma-gui restore {catalog.settings.backups.list()[-1].name}")
+    elif plan.empty:
+        print("this install has all values already")
+
+    if result.reshade_error:
+        raise ValueError(
+            f"the ReShade preset {plan.reshade} is not active: {result.reshade_error}. Import again after you solved this"
+        )
+
+    if plan.reshade and not arguments.no_reshade:
+        print(f"ReShade preset: {plan.reshade}")
 
 
 def _run(arguments: argparse.Namespace) -> None:
@@ -212,6 +334,14 @@ def _run(arguments: argparse.Namespace) -> None:
         _status(install)
         return
 
+    if arguments.command == "export":
+        _export(install, arguments.file)
+        return
+
+    if arguments.command == "import":
+        _import(install, arguments)
+        return
+
     settings = Settings.load(install)
 
     match arguments.command:
@@ -221,7 +351,7 @@ def _run(arguments: argparse.Namespace) -> None:
             if value is None:
                 raise ValueError(f"the files do not hold {arguments.key}")
 
-            print(value)
+            print(printable(value))
         case "set":
             _set(settings, Key.parse(arguments.key), arguments.value)
         case "catalog":

@@ -19,6 +19,8 @@ positional arguments:
     catalog   list the options of all menus
     preset    work with groups of values
     reshade   work with the ReShade presets and shaders
+    export    write all settings to one ZIP file
+    import    read all settings from an export
     backups   list the backups, oldest first
     restore   put both settings files back
 
@@ -144,15 +146,17 @@ usage: gamma-gui reshade [-h] ACTION ...
 
 positional arguments:
   ACTION
-    status    show the presets and the state of the files
-    import    copy presets, shaders and textures into the app
-    install   add the files of the app to the game and select a preset
-    select    select a preset
-    repair    add missing files again and select the last preset
-    remove    take the added files out of the game
+    status       show the presets and the state of the files
+    import       copy presets, shaders and textures into the app
+    install      add the files of the app to the game and select a preset
+    select       select a preset
+    repair       add missing files again and select the last preset
+    add-missing  add the missing ReShade files from the copy that GAMMA keeps
+    reinstall    replace the changed ReShade files too, and keep the old ones
+    remove       take the added files out of the game
 
 options:
-  -h, --help  show this help message and exit
+  -h, --help     show this help message and exit
 ```
 
 ## `gamma-gui reshade status`
@@ -214,6 +218,26 @@ options:
   --root ROOT  folder that holds the folders anomaly and gamma (default: the folders from the app)
 ```
 
+## `gamma-gui reshade add-missing`
+
+```text
+usage: gamma-gui reshade add-missing [-h] [--root ROOT]
+
+options:
+  -h, --help   show this help message and exit
+  --root ROOT  folder that holds the folders anomaly and gamma (default: the folders from the app)
+```
+
+## `gamma-gui reshade reinstall`
+
+```text
+usage: gamma-gui reshade reinstall [-h] [--root ROOT]
+
+options:
+  -h, --help   show this help message and exit
+  --root ROOT  folder that holds the folders anomaly and gamma (default: the folders from the app)
+```
+
 ## `gamma-gui reshade remove`
 
 ```text
@@ -222,6 +246,36 @@ usage: gamma-gui reshade remove [-h] [--root ROOT]
 options:
   -h, --help   show this help message and exit
   --root ROOT  folder that holds the folders anomaly and gamma (default: the folders from the app)
+```
+
+## `gamma-gui export`
+
+```text
+usage: gamma-gui export [-h] [--root ROOT] file
+
+positional arguments:
+  file         path of the new file
+
+options:
+  -h, --help   show this help message and exit
+  --root ROOT  folder that holds the folders anomaly and gamma (default: the folders from the app)
+```
+
+## `gamma-gui import`
+
+```text
+usage: gamma-gui import [-h] [--root ROOT] [--preview] [--devices] [--no-reshade] file
+
+positional arguments:
+  file          path of the export
+
+options:
+  -h, --help    show this help message and exit
+  --root ROOT   folder that holds the folders anomaly and gamma (default: the folders from the
+                app)
+  --preview     only list each change
+  --devices     also import the settings of the screen, graphics and sound devices
+  --no-reshade  do not add ReShade files to the game or select a preset
 ```
 
 ## `gamma-gui backups`

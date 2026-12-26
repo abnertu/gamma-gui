@@ -7,15 +7,15 @@ from pathlib import Path
 from gi.repository import Adw, Gio, GLib, Gtk
 
 from gamma_gui.core.backups import Backup
-from gamma_gui.core.catalog import Catalog, Kind
+from gamma_gui.core.catalog import Catalog, Kind, Skip
 from gamma_gui.core.errors import explain
+from gamma_gui.core.ltx import printable
 from gamma_gui.core.presets import (
     Change,
     Library,
     Plan,
     Preset,
     PresetError,
-    Skip,
     UnsavedChangesError,
     differences,
     is_active,
@@ -43,6 +43,30 @@ def _scrolled(child: Gtk.Widget) -> Gtk.ScrolledWindow:
 
 def _time(backup: Backup) -> str:
     return datetime.strptime(backup.name, "%Y-%m-%d_%H-%M-%S-%f").strftime("%Y-%m-%d %H:%M:%S")
+
+
+def describe(catalog: Catalog, translate: Translator, change: Change) -> tuple[str, str, str, str]:
+    """Return the title, the detail, the old value and the new value of a change, as the menu shows them."""
+    option = catalog.owner(change.key)
+
+    # The key of a console command shows as it is, because its file has another form of the value.
+    if option is None or option.key != change.key:
+        old, new = ("—" if value is None else printable(value) for value in (change.old, change.new))
+
+        return printable(change.key.name), "", old, new
+
+    def show(value: str | None) -> str:
+        if value is None:
+            return "—"
+
+        if option.kind is Kind.SWITCH:
+            return translate("On" if value == "true" else "Off")
+
+        return next((choice.label for choice in option.choices if choice.value == value), printable(value))
+
+    title = " › ".join((*option.groups[-1:], option.label))
+
+    return title, change.key.name, show(change.old), show(change.new)
 
 
 class PresetsPage(Adw.Bin):
@@ -156,6 +180,8 @@ class PresetsPage(Adw.Bin):
         match kind:
             case "preset":
                 return self._translate("Before the preset {}").format(rest)
+            case "import":
+                return self._translate("Before an import")
             case "restore":
                 return self._translate("Before a restore")
             case "settings":
@@ -164,27 +190,8 @@ class PresetsPage(Adw.Bin):
                 return self._translate("Before a command: {}").format(backup.reason)
 
     def _change_row(self, change: Change) -> Adw.ActionRow:
-        option = self._catalog.owner(change.key)
-        is_option = option is not None and option.key == change.key
-
-        def show(value: str | None) -> str:
-            if value is None:
-                return "—"
-
-            if option and is_option and option.kind is Kind.SWITCH:
-                return self._translate("On" if value == "true" else "Off")
-
-            choices = option.choices if option and is_option else ()
-
-            return next((choice.label for choice in choices if choice.value == value), value)
-
-        title = " › ".join((*option.groups[-1:], option.label)) if option and is_option else change.key.name
-        row = Adw.ActionRow(title=title, use_markup=False, title_lines=2)
-
-        if is_option:
-            row.set_subtitle(change.key.name)
-
-        old, new = show(change.old), show(change.new)
+        title, detail, old, new = describe(self._catalog, self._translate, change)
+        row = Adw.ActionRow(title=title, subtitle=detail, use_markup=False, title_lines=2)
         wide = len(old + new) > _WIDE
         space = "\n" if wide else " "
         row.add_suffix(
@@ -339,7 +346,7 @@ class PresetsPage(Adw.Bin):
                 row.add_prefix(tick)
                 row.set_activatable_widget(tick)
                 group.add(row)
-                ticks[change.key] = tick, change.new
+                ticks[change.key] = tick, change.new or ""
 
             every.connect("toggled", tick_all)
             box.append(group)

@@ -7,11 +7,11 @@ file until after the last removed file, so a stop at any time can be repaired or
 import json
 import os
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import asdict, dataclass, field, fields
 from enum import Enum, auto
 from hashlib import sha256
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from gamma_gui.core.backups import state_folder
 from gamma_gui.core.errors import AppError
@@ -23,12 +23,13 @@ from gamma_gui.core.save import remove_leftover, replace_file
 # The presets, shaders and textures that come with the app.
 BUILT_IN = Path(__file__).parents[1] / "reshade"
 
-_PRESETS = "reshade-presets"
+PRESETS = "reshade-presets"
 _KINDS = {
     "reshade-shaders/Shaders": {".fx", ".fxh"},
     "reshade-shaders/Textures": {".png", ".jpg", ".jpeg", ".bmp", ".tga", ".dds"},
 }
 _DEFINITION = re.compile(r'(\w+)="([^"]+)"')
+_GENERAL = re.compile(rb"^(?:\xef\xbb\xbf)?\[GENERAL\](?:(?!^\[).)*", re.MULTILINE | re.DOTALL)
 _TECHNIQUES = re.compile(rb"^Techniques=([^\r\n]*)", re.MULTILINE)
 
 
@@ -65,29 +66,53 @@ class _Manifest:
     selected: str = ""
 
 
+def is_pack_file(name: str) -> bool:
+    """Return whether a place in the folder bin is one of a preset, a shader or a texture."""
+    folder, _, file = name.rpartition("/")
+
+    if folder == PRESETS:
+        return file.lower().endswith(".ini") and file.lower() != "reshade.ini"
+
+    return any(
+        name.startswith(f"{place}/") and Path(name).suffix.lower() in kinds for place, kinds in _KINDS.items()
+    )
+
+
+def has_techniques(data: bytes) -> bool:
+    """Return whether the content has the line that each preset of ReShade has."""
+    return _TECHNIQUES.search(data) is not None
+
+
+def has_general(data: bytes) -> bool:
+    """Return whether the content is a ReShade.ini that ReShade can use."""
+    return _GENERAL.search(data) is not None
+
+
 def _digest(data: bytes) -> str:
     return sha256(data).hexdigest()
 
 
-def _is_preset(path: Path) -> bool:
+def is_preset(path: Path) -> bool:
+    """Return whether the file has the line that each preset of ReShade has."""
     return (
         path.suffix.lower() == ".ini"
         and path.name.lower() != "reshade.ini"
         and path.is_file()
-        and _TECHNIQUES.search(path.read_bytes()) is not None
+        and has_techniques(path.read_bytes())
     )
 
 
-def _presets_in(folder: Path | None) -> list[Path]:
+def presets_in(folder: Path | None) -> list[Path]:
+    """Return the presets directly in the folder."""
     files = folder.iterdir() if folder and folder.is_dir() else ()
 
-    return sorted((path for path in files if _is_preset(path)), key=lambda path: path.name.lower())
+    return sorted((path for path in files if is_preset(path)), key=lambda path: path.name.lower())
 
 
 def _pack_files(folder: Path) -> Iterator[tuple[str, Path]]:
     """Return the files of a pack with their places in the folder bin."""
-    for path in _presets_in(find_without_case(folder, _PRESETS)):
-        yield f"{_PRESETS}/{path.name}", path
+    for path in presets_in(find_without_case(folder, PRESETS)):
+        yield f"{PRESETS}/{path.name}", path
 
     for place, suffixes in _KINDS.items():
         base = find_without_case(folder, place)
@@ -148,7 +173,7 @@ class _Ini:
 
     @staticmethod
     def _find(data: bytes, key: str) -> re.Match[bytes] | None:
-        general = re.search(rb"^(?:\xef\xbb\xbf)?\[GENERAL\](?:(?!^\[).)*", data, re.MULTILINE | re.DOTALL)
+        general = _GENERAL.search(data)
 
         if general is None:
             return None
@@ -163,10 +188,11 @@ class Reshade:
 
     def __init__(self, install: Install) -> None:
         self._install = install
-        identity = install.identity
-        self.pack = pack_folder() / identity
-        self._record = state_folder() / "reshade" / f"{identity}.json"
-        self._bin = find_without_case(install.anomaly, "bin") or install.anomaly / "bin"
+        self.identity = install.identity
+        self.install_copy = install.reshade_copy
+        self.pack = pack_folder() / self.identity
+        self._record = state_folder() / "reshade" / f"{self.identity}.json"
+        self._bin = self.folder = find_without_case(install.anomaly, "bin") or install.anomaly / "bin"
 
         if self._record.exists() and self._inside():
             # The user can pick another preset in the game.
@@ -175,6 +201,11 @@ class Reshade:
             if manifest.selected != self.selected:
                 manifest.selected = self.selected or ""
                 self._store(manifest)
+
+    @property
+    def installed(self) -> bool:
+        """Whether the app added files to the game, also when some are missing now."""
+        return self._record.exists()
 
     @property
     def state(self) -> State:
@@ -194,9 +225,17 @@ class Reshade:
         return path.stem if path else None
 
     @property
+    def selected_path(self) -> Path | None:
+        """The file of the preset that ReShade loads at the next start."""
+        return self._selected_path()
+
+    @property
     def hidden_by(self) -> str | None:
         """The name of the mod whose ReShade files the game reads in place of these files."""
-        names = ["ReShade.ini", _PRESETS, *self._own()]
+        return self._find_holder(())
+
+    def _find_holder(self, others: Iterable[str]) -> str | None:
+        names = ["ReShade.ini", PRESETS, *self._own(), *others]
 
         for folder in self._install.mod_folders():
             base = find_without_case(folder, "bin")
@@ -208,13 +247,13 @@ class Reshade:
 
     def presets(self) -> list[ReshadePreset]:
         """Return the presets that can be selected now."""
-        folder = self._bin / _PRESETS if self._record.exists() else self._bin
+        folder = self._bin / PRESETS if self._record.exists() else self._bin
         effects = self._search("EffectSearchPaths", ".fx")
         textures = self._search("TextureSearchPaths", "")
         sources = {name: path.read_text("utf-8", "replace") for name, path in effects.items()}
         found = []
 
-        for path in _presets_in(folder):
+        for path in presets_in(folder):
             shaders, definitions = self._needs(path)
             used = [sources[name.lower()] for name in shaders if name.lower() in sources]
             missing = [name for name in shaders if name.lower() not in effects]
@@ -240,7 +279,7 @@ class Reshade:
 
         for name, path in files:
             data = path.read_bytes()
-            stock = find_without_case(self._bin, path.name) if name.startswith(_PRESETS) else None
+            stock = find_without_case(self._bin, path.name) if name.startswith(PRESETS) else None
 
             if stock is None or stock.read_bytes() != data:
                 self._keep(name, data)
@@ -252,16 +291,16 @@ class Reshade:
 
     def install(self, preset: str | None = None) -> None:
         """Add the pack and copies of the presets of GAMMA, then select a preset or keep the active one."""
-        self._require_access()
+        self.require_access()
         ini = _Ini(self._bin)
 
         if self._record.exists():
             raise AppError("the ReShade files are already in the game")
 
         manifest = _Manifest(before=ini.get("PresetPath") if ini.has("PresetPath") else None)
-        manifest.present = [f"{_PRESETS}/{path.name}" for path in _presets_in(self._bin / _PRESETS)]
+        manifest.present = [f"{PRESETS}/{path.name}" for path in presets_in(self._bin / PRESETS)]
         sources = self._sources()
-        names = {Path(name).stem: name for name in sources if name.startswith(_PRESETS)}
+        names = {Path(name).stem: name for name in sources if name.startswith(PRESETS)}
 
         if not names:
             raise AppError("there is no ReShade preset to add")
@@ -273,11 +312,11 @@ class Reshade:
         for name, path in sources.items():
             present = find_without_case(self._bin, name)
 
-            if present and path.is_relative_to(BUILT_IN) and not name.startswith(_PRESETS):
+            if present and path.is_relative_to(BUILT_IN) and not name.startswith(PRESETS):
                 # GAMMA or the user has this shader or texture already.
                 continue
 
-            if present and name.startswith(_PRESETS):
+            if present and name.startswith(PRESETS):
                 # The user put this preset there.
                 continue
 
@@ -287,14 +326,132 @@ class Reshade:
             if present and present.read_bytes() != path.read_bytes():
                 raise AppError("the game has another file with this name: {}", present)
 
-        folders = {str(parent) for name in manifest.files for parent in Path(name).parents if parent.name}
-        manifest.folders = sorted(folder for folder in folders if not (self._bin / folder).exists())
+        manifest.folders = self._new_folders(manifest.files)
         self._store(manifest)
         self._complete(manifest, sources)
 
+    def add(self, preset: str) -> None:
+        """Add the files that the game does not have yet, also to files from before, and select a preset."""
+        if not self._record.exists():
+            self.install(preset)
+            return
+
+        self.require_access()
+        # Without the file, the select at the end would fail.
+        _Ini(self._bin)
+        manifest = self._load()
+        sources = self._sources()
+        known = {name.lower() for name in manifest.files}
+        new = [
+            name for name in sources if name.lower() not in known and not find_without_case(self._bin, name)
+        ]
+        names = {path.stem: path.name for path in presets_in(self._bin / PRESETS)}
+        names |= {Path(name).stem: name for name in sources if name.startswith(PRESETS)}
+        manifest.selected = self._find_preset(preset, names)
+        manifest.files |= {name: _digest(sources[name].read_bytes()) for name in new}
+        manifest.folders = sorted({*manifest.folders, *self._new_folders(new)})
+        self._store(manifest)
+        self._complete(manifest, sources)
+
+    def complete(self, preset: str | None) -> None:
+        """Add all files of the app that the game does not have, and keep the last preset without another one."""
+        names = {name.lower() for name in self.present_presets()}
+        last = self._load().selected
+
+        if preset or last.lower() in names:
+            self.add(preset or last)
+        else:
+            self.repair()
+
+    def disown(self, names: Iterable[str]) -> None:
+        """Forget that the app added these files. They then stay when the app takes its files away."""
+        if not self._record.exists():
+            return
+
+        manifest = self._load()
+        others = {name.lower() for name in names}
+        files = {name: digest for name, digest in manifest.files.items() if name.lower() not in others}
+
+        if files != manifest.files:
+            manifest.files = files
+            self._store(manifest)
+
+    def store(self, name: str, data: bytes) -> None:
+        """Add a file to the pack. The name is its place in the folder bin."""
+        self._keep(name, data)
+
+    def present_file(self, name: str) -> bytes | None:
+        """Return the shader or texture that the game has, or would get from the app."""
+        for folder in (self._bin, self.pack, BUILT_IN):
+            if (path := find_without_case(folder, name)) and path.is_file():
+                return path.read_bytes()
+
+        return None
+
+    def is_blocked(self, name: str) -> bool:
+        """Return whether a file has the name of a folder of this file, or a folder the name of the file."""
+        for folder in (self._bin, self.pack, BUILT_IN):
+            path = find_without_case(folder, name)
+
+            if path and path.is_dir():
+                return True
+
+            for parent in PurePosixPath(name).parents[:-1]:
+                if (path := find_without_case(folder, str(parent))) and not path.is_dir():
+                    return True
+
+        return False
+
+    def present_presets(self) -> dict[str, bytes]:
+        """Return the content of each preset that the game has, or would get from the app, by name."""
+        found = {f"{PRESETS}/{path.name}": path for path in presets_in(self._bin / PRESETS)}
+
+        return {
+            Path(name).stem: path.read_bytes()
+            for name, path in self._merge(self._sources(), found).items()
+            if name.startswith(PRESETS)
+        }
+
+    def user_files(self) -> tuple[dict[str, bytes], bool]:
+        """Return the active preset and the files of the user, and whether all of them could be found.
+
+        Only the copy of GAMMA tells which shaders in the game folder are from the user.
+        """
+        found = {name: path.read_bytes() for name, path in _pack_files(self.pack)}
+        original = self._install.reshade_copy
+        places = dict(_pack_files(self._bin)) if original else {}
+        folders = [self._bin, self._bin / PRESETS]
+
+        # The folder that the game uses comes last and wins.
+        for folder in folders if self.installed else reversed(folders):
+            places |= {f"{PRESETS}/{path.name}": path for path in presets_in(folder)}
+
+        stock = {f"{PRESETS}/{path.name}": path for path in presets_in(original)}
+        stock |= dict(_pack_files(original)) if original else {}
+        known: dict[str, set[bytes]] = {}
+
+        for name, path in [*stock.items(), *_pack_files(BUILT_IN)]:
+            known.setdefault(name.lower(), set()).add(path.read_bytes())
+
+        for name, path in places.items():
+            data = path.read_bytes()
+
+            if data not in known.get(name.lower(), set()):
+                found = self._replace(found, name, data)
+
+        # An import can meet another file with the name of the active preset, so the content goes along.
+        if (active := self.selected_path) and is_preset(active):
+            found = self._replace(found, f"{PRESETS}/{active.name}", active.read_bytes())
+
+        return found, original is not None
+
+    @staticmethod
+    def _replace(files: dict[str, bytes], name: str, data: bytes) -> dict[str, bytes]:
+        return {other: old for other, old in files.items() if other.lower() != name.lower()} | {name: data}
+
     def select(self, preset: str) -> None:
         """Make a preset the active one."""
-        self._require_access()
+        self.require_access()
         paths = {item.name: str(item.path.relative_to(self._bin)) for item in self.presets()}
         name = self._find_preset(preset, paths)
         _Ini(self._bin).set_preset(".\\" + paths[name].replace("/", "\\"))
@@ -306,7 +463,7 @@ class Reshade:
 
     def repair(self) -> None:
         """Add the missing files again and select the last preset."""
-        self._require_access()
+        self.require_access()
 
         if self._record.exists():
             self._complete(self._load(), self._sources())
@@ -324,8 +481,8 @@ class Reshade:
         sources = {name.lower() for name in self._sources()}
         present = {name.lower() for name in manifest.present}
 
-        for path in _presets_in(self._bin / _PRESETS):
-            name = f"{_PRESETS}/{path.name}"
+        for path in presets_in(self._bin / PRESETS):
+            name = f"{PRESETS}/{path.name}"
 
             if name.lower() in present:
                 continue
@@ -340,8 +497,8 @@ class Reshade:
             else:
                 _Ini(self._bin).set_preset(manifest.before)
 
-        for path in _presets_in(self._bin / _PRESETS):
-            if f"{_PRESETS}/{path.name}".lower() not in present:
+        for path in presets_in(self._bin / PRESETS):
+            if f"{PRESETS}/{path.name}".lower() not in present:
                 path.unlink()
 
         for name, digest in manifest.files.items():
@@ -382,8 +539,13 @@ class Reshade:
         elif names:
             self.select(self.presets()[0].name)
 
+    def _new_folders(self, names: Iterable[str]) -> list[str]:
+        folders = {str(parent) for name in names for parent in Path(name).parents if parent.name}
+
+        return sorted(folder for folder in folders if not (self._bin / folder).exists())
+
     def _sources(self) -> dict[str, Path]:
-        stock = {f"{_PRESETS}/{path.name}": path for path in _presets_in(self._bin)}
+        stock = {f"{PRESETS}/{path.name}": path for path in presets_in(self._bin)}
 
         return self._merge(stock, self._own())
 
@@ -400,7 +562,7 @@ class Reshade:
     def _keep(self, name: str, data: bytes) -> None:
         """Store a file in the pack. Each earlier version of a preset stays in a second folder."""
         target = find_without_case(self.pack, name) or self.pack / name
-        old = target.read_bytes() if name.startswith(_PRESETS) and target.exists() else data
+        old = target.read_bytes() if name.startswith(PRESETS) and target.exists() else data
 
         if old != data:
             folder = self.pack / "originals"
@@ -417,11 +579,12 @@ class Reshade:
         target.parent.mkdir(parents=True, exist_ok=True)
         replace_file(target, data)
 
-    def _require_access(self) -> None:
+    def require_access(self, others: Iterable[str] = ()) -> None:
+        """Raise an error if the game runs, or if a mod holds files of the app or one of the other files."""
         if running_programs().game:
             raise GameRunningError
 
-        if holder := self.hidden_by:
+        if holder := self._find_holder(others):
             raise HiddenFilesError(
                 "the game reads the ReShade files of {}. In Mod Organizer 2, turn it off or empty it", holder
             )
@@ -444,7 +607,7 @@ class Reshade:
     def _inside(self) -> bool:
         path = self._selected_path()
 
-        return path is not None and path.parent.resolve() == (self._bin / _PRESETS).resolve()
+        return path is not None and path.parent.resolve() == (self._bin / PRESETS).resolve()
 
     def _search(self, key: str, suffix: str) -> dict[str, Path]:
         """Return the files that ReShade finds in the folders of a setting, with names in lower case."""

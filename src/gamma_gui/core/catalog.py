@@ -208,6 +208,14 @@ def _console_option(rule: ConsoleOption, neighbor: Option) -> Option:
     )
 
 
+class Skip(Enum):
+    """Why a value has no effect, or needs attention."""
+
+    MISSING = "this install does not have it"
+    GAME_ONLY = "it can only be changed in the game"
+    INVALID = "the option does not accept the value"
+
+
 class Catalog:
     """The options of an install together with their current values."""
 
@@ -317,6 +325,23 @@ class Catalog:
             # Without the line, the engine starts with its own default, and the script sets the value later.
             if current is not None and number is not None:
                 self.settings.set(target, option.link.update(current, number))
+
+    def objection(self, key: Key, text: str) -> Skip | None:
+        """Return why the menu would not store a value of the file, or None."""
+        option = self.owner(key)
+
+        if option is None:
+            return None
+
+        if option.game_only:
+            return Skip.GAME_ONLY
+
+        try:
+            self._check(option, self.from_file(option, key, text))
+        except InvalidValueError:
+            return Skip.INVALID
+
+        return None
 
     def changed(self, since: Backup | None = None) -> list[Key]:
         """Return the options and raw values that differ from the files, or from a backup. A console value that follows an option does not count."""

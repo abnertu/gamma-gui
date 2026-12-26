@@ -17,7 +17,14 @@ from gamma_gui.i18n import Translator
 SOURCE = Path(gamma_gui.__file__).parent
 # The position of the text in each call that shows it.
 CALLS = {"translate": 0, "_translate": 0, "_button": 0, "_icon": 1, "InstallError": 0, "MissingToolError": 0}
-CALLS |= {"AppError": 0, "HiddenFilesError": 0, "_do": 1, "PresetError": 0, "ChangedOnDiskError": 0}
+CALLS |= {
+    "AppError": 0,
+    "ArchiveError": 0,
+    "HiddenFilesError": 0,
+    "_do": 1,
+    "PresetError": 0,
+    "ChangedOnDiskError": 0,
+}
 
 
 def shown_texts() -> set[str]:
