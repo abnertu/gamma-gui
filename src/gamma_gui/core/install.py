@@ -2,10 +2,10 @@
 
 import re
 from dataclasses import dataclass
-from hashlib import sha256
 from pathlib import Path
 
 from gamma_gui.core.errors import AppError
+from gamma_gui.core.identity import identify
 
 
 class InstallError(AppError):
@@ -49,8 +49,8 @@ class Install:
 
     @property
     def identity(self) -> str:
-        """A short name that differs between installs, for the folder of the backups."""
-        return sha256(f"{self.anomaly.resolve()}\n{self.gamma.resolve()}".encode()).hexdigest()[:12]
+        """The name of the install in the folders of the app. It stays the same after a move."""
+        return identify(self.anomaly, self.gamma)
 
     @property
     def user_ltx(self) -> Path:

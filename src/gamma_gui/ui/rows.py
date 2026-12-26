@@ -114,9 +114,11 @@ class OptionRow(Adw.ActionRow):
         if not option.available:
             notes.append(translate("The game hides this option at the moment."))
 
-        hint = re.sub(r"\s+", " ", option.hint)
+        # The texts of the game stay as they are. Only the hints of the app have a translation.
+        text = translate(option.hint)
+        hint = re.sub(r"\s+", " ", text)
         self.set_subtitle(" ".join([*notes, hint]).strip())
-        self.set_tooltip_text("\n\n".join(part for part in (option.hint, str(option.key)) if part))
+        self.set_tooltip_text("\n\n".join(part for part in (text, str(option.key)) if part))
 
     def _show(self, value: str) -> str:
         match self.option.kind:

@@ -33,15 +33,27 @@ class ReshadePage(Adw.Bin):
         self._translate = translate
         self._tell = tell
         self._notify = notify
-        self._reshade = Reshade(install)
         self.refresh()
 
     def refresh(self) -> None:
         """Read the state of the files again."""
-        self._reshade = Reshade(self._install)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24)
-        box.append(self._build_files())
-        box.append(self._build_presets())
+
+        try:
+            self._reshade = Reshade(self._install)
+            box.append(self._build_files())
+            box.append(self._build_presets())
+        except Exception as error:
+            # Damaged ReShade files must not keep the other pages from the user.
+            self.set_child(
+                Adw.StatusPage(
+                    icon_name="dialog-warning-symbolic",
+                    title=self._translate("The ReShade files cannot be read"),
+                    description=GLib.markup_escape_text(explain(error, self._translate)),
+                )
+            )
+            return
+
         clamp = Adw.Clamp(
             child=box, maximum_size=760, margin_top=18, margin_bottom=24, margin_start=16, margin_end=16
         )
@@ -135,7 +147,7 @@ class ReshadePage(Adw.Bin):
 
     def _on_install(self) -> None:
         reshade = self._reshade
-        self._do(lambda: reshade.install(reshade.selected), "Added. Choose a preset below.")
+        self._do(reshade.install, "Added. Choose a preset below.")
 
     def _on_import(self) -> None:
         dialog = Gtk.FileDialog(title=self._translate("Folder with ReShade files"))
@@ -169,7 +181,7 @@ class ReshadePage(Adw.Bin):
             )
         except Exception as error:
             # The page must show the real state again after any failure.
-            self._tell(translate("The ReShade files were not changed"), explain(error, translate))
+            self._tell(translate("The action did not finish"), explain(error, translate))
         else:
             self._notify(translate(done))
 

@@ -2,10 +2,12 @@
 
 import pytest
 from conftest import AXR, USER, write
-from menus import add_menus, add_script, load, option
+from menus import BUILT_IN, add_menus, add_script, load, option
 
 from gamma_gui.core.catalog import GameOnlyError, InvalidValueError, Kind
 from gamma_gui.core.install import Install
+from gamma_gui.core.pages import build_sections
+from gamma_gui.core.settings import Key
 
 
 def test_both_files_get_the_value_in_their_own_form(install: Install) -> None:
@@ -131,3 +133,36 @@ def test_each_key_is_shown_one_time(install: Install) -> None:
     assert "options:video/fov" in raw
     assert "user:r__framelimit" not in raw
     assert len(raw) == len(set(raw))
+
+
+def test_vertical_sensitivity_sits_below_the_sensitivity(install: Install) -> None:
+    entry = (
+        '{ id= "mouse_sens", type= "track", val= 2, cmd= "mouse_sens", min= 0.001, max= 0.6, step= 0.001 },'
+    )
+    entry += '{ id= "mouse_invert", type= "check", val= 1, cmd= "mouse_invert" },'
+    group = f'{{ id= "control", gr={{ {{ id= "general", sh=true, gr={{ {entry} }} }}, }} }},'
+    add_script(install, "ui_options", BUILT_IN.replace("  options = {\n", f"  options = {{ {group}\n", 1))
+    write(install.user_ltx, USER + b"mouse_sens 0.026\r\nmouse_sens_vertical 1.\r\n")
+    catalog = load(install)
+    page = next(page for section in build_sections(catalog, "Other") for page in section.pages)
+    vertical = option(catalog, "user:mouse_sens_vertical")
+
+    assert [str(item.key) for item in page.options] == [
+        "options:control/general/mouse_sens",
+        "user:mouse_sens_vertical",
+        "options:control/general/mouse_invert",
+    ]
+    assert vertical.key not in catalog.raw_keys()
+    assert (catalog.value(vertical), vertical.default) == ("1", "1")
+
+    for value in ("0.09", "3.1"):
+        with pytest.raises(InvalidValueError):
+            catalog.change(vertical, value)
+
+    catalog.change(vertical, "1.33")
+    assert catalog.changed() == [vertical.key]
+    catalog.settings.save()
+    assert b"mouse_sens 0.026\r\nmouse_sens_vertical 1.33\r\n" in install.user_ltx.read_bytes()
+
+    write(install.user_ltx, USER + b"mouse_sens 0.026\r\n")
+    assert Key("user", "mouse_sens_vertical") not in [item.key for item in load(install).options]

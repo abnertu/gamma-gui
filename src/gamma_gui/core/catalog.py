@@ -3,7 +3,7 @@
 import math
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from typing import Any
 
@@ -11,7 +11,14 @@ from gamma_gui.core.backups import Backup
 from gamma_gui.core.labels import read_labels
 from gamma_gui.core.ltx import is_storable
 from gamma_gui.core.menus import BUILT_IN, Menu, read_menus
-from gamma_gui.core.rules import CONSOLE_CHOICES, CONSOLE_LINKS, STORED_ONLY, ConsoleLink
+from gamma_gui.core.rules import (
+    CONSOLE_CHOICES,
+    CONSOLE_LINKS,
+    CONSOLE_OPTIONS,
+    STORED_ONLY,
+    ConsoleLink,
+    ConsoleOption,
+)
 from gamma_gui.core.settings import Key, Settings
 
 
@@ -61,11 +68,18 @@ class Option:
     game_only: bool
     restart: bool
     available: bool
+    # The place in the menus of an option that no menu of the game shows.
+    shown_at: Key | None = None
 
     @property
     def path(self) -> str:
         """The path of the option in its menu."""
         return self.key.name
+
+    @property
+    def place(self) -> Key:
+        """The menu and the path that decide the page of the option."""
+        return self.shown_at or self.key
 
     @property
     def needs_second_start(self) -> bool:
@@ -174,6 +188,26 @@ def _option(menu: Menu, entry: dict[str, Any], labels: _Labels) -> Option:
     )
 
 
+def _console_option(rule: ConsoleOption, neighbor: Option) -> Option:
+    return replace(
+        neighbor,
+        key=Key("user", rule.command),
+        kind=Kind.NUMBER,
+        label=rule.label,
+        hint=rule.hint,
+        default=_format(rule.default),
+        minimum=rule.minimum,
+        maximum=rule.maximum,
+        step=rule.step,
+        choices=(),
+        console=None,
+        link=None,
+        game_only=False,
+        restart=False,
+        shown_at=Key("options", f"{neighbor.path.rpartition('/')[0]}/{rule.command}"),
+    )
+
+
 class Catalog:
     """The options of an install together with their current values."""
 
@@ -193,6 +227,15 @@ class Catalog:
                 if option.key not in self._by_key:
                     self._by_key[option.key] = option
                     self.options.append(option)
+
+        for rule in CONSOLE_OPTIONS:
+            neighbor = self._by_key.get(Key("options", rule.after))
+            key = Key("user", rule.command)
+
+            # An engine without the command does not write the line.
+            if neighbor and settings.get(key) is not None:
+                self._by_key[key] = _console_option(rule, neighbor)
+                self.options.insert(self.options.index(neighbor) + 1, self._by_key[key])
 
         self._by_console = {option.console: option for option in self.options if option.console}
 
@@ -219,6 +262,10 @@ class Catalog:
 
     def from_file(self, option: Option, key: Key, text: str) -> str:
         """Return the menu form of a value that has the form of the file."""
+        if option.kind is Kind.SWITCH and text.lower() not in ("true", "false", "on", "off", "1", "0"):
+            # The check of the option then refuses it.
+            return text
+
         if key == option.key or option.path not in CONSOLE_CHOICES:
             return self._normalize(option, text)
 

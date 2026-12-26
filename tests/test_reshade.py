@@ -1,7 +1,6 @@
 """The app adds the ReShade files, and takes away exactly what it added."""
 
-import contextlib
-import re
+import json
 from functools import partial
 from pathlib import Path
 
@@ -9,6 +8,7 @@ import pytest
 from conftest import write
 
 from gamma_gui.core import reshade
+from gamma_gui.core.backups import state_folder
 from gamma_gui.core.errors import AppError
 from gamma_gui.core.guard import GameRunningError, RunningPrograms
 from gamma_gui.core.install import Install
@@ -49,6 +49,7 @@ def mod(install: Install) -> Path:
     write(folder / "bin/reshade-presets/Zone.ini", ZONE)
     write(folder / "bin/reshade-presets/Stock.ini", STOCK)
     write(folder / "bin/reshade-shaders/Shaders/Clear.fx", b"clear")
+    write(folder / "bin/reshade-shaders/Shaders/Clear.fxh", b"header")
     write(folder / "bin/reshade-shaders/Textures/zone.png", b"\x89PNG")
     write(folder / "bin/reshade-shaders/Shaders/run.exe", b"MZ")
 
@@ -67,6 +68,7 @@ def test_import_copies_only_the_pack(game: Reshade, mod: Path) -> None:
     assert set(tree(game.pack)) == {
         "reshade-presets/Zone.ini",
         "reshade-shaders/Shaders/Clear.fx",
+        "reshade-shaders/Shaders/Clear.fxh",
         "reshade-shaders/Textures/zone.png",
     }
 
@@ -78,6 +80,16 @@ def test_import_keeps_an_edited_preset(game: Reshade, mod: Path) -> None:
 
     assert (game.pack / "reshade-presets/zone.ini").read_bytes() == ZONE
     assert (game.pack / "originals/zone.ini").read_bytes() == edited
+
+    for version in (b"A=1\n", b"A=2\n"):
+        write(game.pack / "reshade-presets/zone.ini", ZONE + version)
+        game.import_pack(mod)
+
+    assert {path.read_bytes() for path in (game.pack / "originals").iterdir()} == {
+        edited,
+        ZONE + b"A=1\n",
+        ZONE + b"A=2\n",
+    }
 
     game.install("Zone")
 
@@ -117,6 +129,8 @@ def test_install_stops_before_a_file_with_other_content(game: Reshade, mod: Path
 
 def test_select_changes_one_line_and_names_missing_shaders(game: Reshade, install: Install) -> None:
     write(install.anomaly / "bin/Paid.ini", b"Techniques=A@Solaris.fx,Lut@LUT.fx\n")
+    # ReShade does not search the folders below a search path.
+    write(install.anomaly / "bin/reshade-shaders/Shaders/Other/Solaris.fx", b"")
     assert {preset.name: preset.missing for preset in game.presets()} == {"Stock": [], "Paid": ["Solaris.fx"]}
 
     game.select("Paid")
@@ -207,7 +221,7 @@ def test_remove_leaves_files_that_gamma_replaced(game: Reshade, mod: Path, insta
 
 
 @pytest.mark.parametrize("finish", ["repair", "remove"])
-@pytest.mark.parametrize("stop", range(1, 12))
+@pytest.mark.parametrize("stop", range(1, 9))
 def test_repair_or_remove_after_a_stop(
     game: Reshade, mod: Path, install: Install, monkeypatch: pytest.MonkeyPatch, stop: int, finish: str
 ) -> None:
@@ -227,7 +241,7 @@ def test_repair_or_remove_after_a_stop(
 
     monkeypatch.setattr(Path, "replace", stopping)
 
-    with contextlib.suppress(KeyboardInterrupt):
+    with pytest.raises(KeyboardInterrupt):
         game.install("Zone")
 
     monkeypatch.undo()
@@ -275,10 +289,14 @@ def test_remove_finishes_after_a_stop(
     assert tree(install.anomaly / "bin") == before
 
 
+@pytest.mark.parametrize("name", ["ReShade.ini", "reshade-presets/A.ini", "reshade-shaders/Shaders/Clear.fx"])
 @pytest.mark.parametrize("holder", ["mods/Values", "overwrite"])
-def test_hidden_files_are_not_changed(game: Reshade, install: Install, holder: str) -> None:
+def test_hidden_files_are_not_changed(
+    game: Reshade, mod: Path, install: Install, holder: str, name: str
+) -> None:
+    game.import_pack(mod)
     before = tree(install.anomaly / "bin")
-    write(install.gamma / holder / "bin/ReShade.ini", INI)
+    write(install.gamma / holder / "bin" / name, INI)
 
     assert game.hidden_by == Path(holder).name
 
@@ -287,6 +305,79 @@ def test_hidden_files_are_not_changed(game: Reshade, install: Install, holder: s
             action()
 
     assert tree(install.anomaly / "bin") == before
+
+
+def test_remove_keeps_the_presets_that_were_there(game: Reshade, mod: Path, install: Install) -> None:
+    folder = install.anomaly / "bin"
+    write(folder / "reshade-presets/Mine.ini", STOCK)
+    write(folder / "reshade-presets/Zone.ini", ZONE)
+    write(folder / "ReShade.ini", INI.replace(b"PresetPath=.\\Stock.ini\r\n", b""))
+    before = tree(folder)
+    game.import_pack(mod)
+    game.install()
+    assert game.state is State.INSTALLED
+
+    game.remove()
+    assert tree(folder) == before
+    assert not (game.pack / "reshade-presets/Mine.ini").exists()
+
+    # An edit of the user does not stop the next install, and stays.
+    write(folder / "reshade-presets/Zone.ini", STOCK)
+    before = tree(folder)
+    game.install()
+    game.remove()
+    assert tree(folder) == before
+
+
+def test_a_record_of_a_newer_version_still_works(game: Reshade, mod: Path, install: Install) -> None:
+    before = tree(install.anomaly / "bin")
+    game.import_pack(mod)
+    game.install("Zone")
+    record = next(state_folder().glob("reshade/*.json"))
+    record.write_text(json.dumps(json.loads(record.read_text()) | {"later": 1}))
+
+    Reshade(install).remove()
+    assert tree(install.anomaly / "bin") == before
+
+
+def test_install_works_with_an_active_preset_that_the_app_does_not_have(
+    game: Reshade, mod: Path, install: Install
+) -> None:
+    write(install.anomaly / "bin/mine/Mine.ini", ZONE)
+    write(install.anomaly / "bin/ReShade.ini", INI.replace(b".\\Stock.ini", b".\\mine\\Mine.ini"))
+    game.import_pack(mod)
+    game.install()
+
+    assert game.state is State.INSTALLED
+    game.remove()
+    assert Reshade(install).selected == "Mine"
+
+
+def test_remove_works_without_reshade(game: Reshade, mod: Path, install: Install) -> None:
+    game.import_pack(mod)
+    before = tree(install.anomaly / "bin")
+    game.install("Zone")
+    (install.anomaly / "bin/ReShade.ini").unlink()
+
+    Reshade(install).remove()
+    del before["ReShade.ini"]
+    assert tree(install.anomaly / "bin") == before
+
+
+def test_a_pack_wins_over_a_preset_of_gamma(game: Reshade, install: Install) -> None:
+    write(game.pack / "reshade-presets/Stock.ini", ZONE)
+    game.install("Stock")
+
+    assert (install.anomaly / "bin/reshade-presets/Stock.ini").read_bytes() == ZONE
+    assert (install.anomaly / "bin/Stock.ini").read_bytes() == STOCK
+
+
+def test_a_folder_with_the_name_of_a_shader_is_no_shader(game: Reshade, install: Install) -> None:
+    shaders = install.anomaly / "bin/reshade-shaders/Shaders"
+    (shaders / "Tone.fx").mkdir()
+    (shaders / "Gone.fx").symlink_to("nothing")
+
+    assert [preset.missing for preset in game.presets()] == [[]]
 
 
 def test_install_adds_the_built_in_files(game: Reshade, mod: Path, built_in: Path, install: Install) -> None:
@@ -338,21 +429,26 @@ def test_missing_names_a_texture_only_when_a_shader_uses_it(game: Reshade, insta
     }
 
 
-def test_missing_names_nothing_that_the_app_ships() -> None:
+def test_missing_names_nothing_that_the_app_ships(
+    game: Reshade, install: Install, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Each Zone preset gets its shaders and textures from the app or from GAMMA."""
-    gamma = {"PD80_02_Bloom.fx", "PD80_04_Color_Balance.fx", "PD80_04_Contrast_Brightness_Saturation.fx"}
-    gamma |= {"PD80_06_Film_Grain.fx", "qUINT_deband.fx", "LUT.fx"}
-    folder = Path(reshade.__file__).parents[1] / "reshade"
-    shipped = {path.name for path in folder.rglob("*")}
-    presets = sorted((folder / "reshade-presets").iterdir())
-    text = "".join(preset.read_text() for preset in presets)
+    monkeypatch.setattr(reshade, "BUILT_IN", Path(reshade.__file__).parents[1] / "reshade")
+    folder = install.anomaly / "bin"
+    textures = b"[GENERAL]\r\nTextureSearchPaths=.\\reshade-shaders\\Textures\\\r\n"
+    write(folder / "ReShade.ini", INI.replace(b"[GENERAL]\r\n", textures))
 
-    assert [preset.stem for preset in presets] == [
-        "CineZone",
-        "ClearZone",
-        "DeepZone",
-        "OptimalZone",
-        "VividZone",
-    ]
-    assert set(re.findall(r"@([^,\r\n]+)", text)) <= shipped | gamma
-    assert set(re.findall(r'"([^"]+)"', text)) <= shipped
+    # GAMMA has these.
+    for name in ("02_Bloom", "04_Color_Balance", "04_Contrast_Brightness_Saturation", "06_Film_Grain"):
+        write(folder / f"reshade-shaders/Shaders/PD80/PD80_{name}.fx", b"")
+
+    write(folder / "reshade-shaders/Shaders/qUINT_deband.fx", b"")
+    game.install("DeepZone")
+
+    assert {preset.name: preset.missing for preset in game.presets() if "Zone" in preset.name} == {
+        "CineZone": [],
+        "ClearZone": [],
+        "DeepZone": [],
+        "OptimalZone": [],
+        "VividZone": [],
+    }

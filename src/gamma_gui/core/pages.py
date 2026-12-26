@@ -43,7 +43,7 @@ def build_sections(catalog: Catalog, other: str) -> list[Section]:
     pages: dict[tuple[str, str], Page] = {}
 
     for option in catalog.options:
-        area, path = option.key.area, option.path
+        area, path = option.place.area, option.place.name
         root, parent = path.split("/")[0], path.rpartition("/")[0]
         section = sections.setdefault(
             (area, root), Section(area, option.groups[0] if option.groups else option.label)

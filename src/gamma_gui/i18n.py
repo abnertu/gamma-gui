@@ -9,6 +9,7 @@ _TRADITIONAL_CHINESE = {
     "Presets": "預設組合",
     "Main menu": "主選單",
     "Language": "語言",
+    "Change the game folder…": "更改遊戲資料夾…",
     "Search all options": "搜尋所有選項",
     "Game": "遊戲",
     "Mods": "模組",
@@ -134,13 +135,16 @@ _TRADITIONAL_CHINESE = {
     "Added. Choose a preset below.": "已加入。請在下方選擇設定檔。",
     "Folder with ReShade files": "含有 ReShade 檔案的資料夾",
     "Imported.": "已匯入。",
-    "The ReShade files were not changed": "ReShade 檔案沒有更改",
+    "there is no ReShade preset to add": "沒有可以加入的 ReShade 設定檔",
+    "The action did not finish": "動作沒有完成",
+    "The ReShade files cannot be read": "無法讀取 ReShade 檔案",
     "remove the ReShade files from the game before you import others": "請先從遊戲移除 ReShade 檔案，再匯入其他檔案",
     "the folder has no ReShade presets, shaders or textures: {}": "這個資料夾沒有 ReShade 設定檔、著色器或貼圖：{}",
     "the ReShade files are already in the game": "ReShade 檔案已經在遊戲中",
     "the game has another file with this name: {}": "遊戲已有內容不同的同名檔案：{}",
     "the game reads the ReShade files of {}. In Mod Organizer 2, turn it off or empty it": "遊戲讀取的是「{}」的 ReShade 檔案。請在 Mod Organizer 2 停用或清空它",
     "no ReShade preset has the name {}": "沒有名為 {} 的 ReShade 設定檔",
+    "How fast the view turns up and down. With 1, it turns at 75% of the speed to the sides. With 1.33, both speeds are equal.": "視角上下轉動的速度。設為 1 時是左右速度的 75%，設為 1.33 時上下和左右一樣快。",
 }
 
 

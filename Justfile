@@ -22,8 +22,8 @@ check:
     luacheck --quiet src
     uv run --locked taplo fmt --check pyproject.toml
     desktop-file-validate data/{{ id }}.desktop
-    xmllint --noout data/{{ id }}.svg
     uv run --locked rumdl check .
+    uv run --locked python scripts/reference.py --check
     uv run --locked pytest -q
     git diff --check HEAD
 
@@ -37,6 +37,10 @@ fmt:
     uv run --locked taplo fmt pyproject.toml
     uv run --locked rumdl fmt .
 
+# Write docs/reference/ from the code.
+reference:
+    uv run --locked python scripts/reference.py
+
 # Start the app from the source tree.
 run *args:
     uv run --locked gamma-gui {{ args }}
@@ -44,7 +48,7 @@ run *args:
 # Install the app for this user, with an entry in the application menu.
 install:
     uv tool install --reinstall-package gamma-gui .
-    install -Dm644 data/{{ id }}.svg "{{ share }}/icons/hicolor/scalable/apps/{{ id }}.svg"
+    install -Dm644 data/{{ id }}.png "{{ share }}/icons/hicolor/256x256/apps/{{ id }}.png"
     # A desktop session can have no ~/.local/bin in its PATH, so the entry names the full path.
     sed "s|^Exec=.*|Exec=\"$(uv tool dir --bin)/gamma-gui\"|" data/{{ id }}.desktop \
         | install -Dm644 /dev/stdin "{{ share }}/applications/{{ id }}.desktop"
@@ -52,4 +56,4 @@ install:
 # Remove what `just install` added. The settings, presets and backups stay.
 uninstall:
     uv tool uninstall gamma-gui
-    rm -f "{{ share }}/icons/hicolor/scalable/apps/{{ id }}.svg" "{{ share }}/applications/{{ id }}.desktop"
+    rm -f "{{ share }}/icons/hicolor/256x256/apps/{{ id }}.png" "{{ share }}/applications/{{ id }}.desktop"

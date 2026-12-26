@@ -2,7 +2,7 @@
 
 import json
 import os
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 from gamma_gui.i18n import DEFAULT_LANGUAGE, LANGUAGES
@@ -19,9 +19,18 @@ def config_path() -> Path:
 class Config:
     """The settings that the user can change in the app."""
 
-    language: str = DEFAULT_LANGUAGE
-    anomaly: str = ""
-    gamma: str = ""
+    # The help texts go to the reference documentation.
+    language: str = field(
+        default=DEFAULT_LANGUAGE,
+        metadata={"help": f"Language of the window: {' or '.join(f'`{code}`' for code in LANGUAGES)}."},
+    )
+    anomaly: str = field(
+        default="", metadata={"help": "Folder of Anomaly. If it is empty, the window asks for it."}
+    )
+    gamma: str = field(
+        default="",
+        metadata={"help": "Folder of GAMMA with `ModOrganizer.exe`. If it is empty, the window asks for it."},
+    )
 
     @classmethod
     def load(cls) -> Config:
@@ -34,7 +43,7 @@ class Config:
         if not isinstance(data, dict):
             return cls()
 
-        names = {field.name for field in fields(cls)}
+        names = {item.name for item in fields(cls)}
         config = cls(
             **{name: value for name, value in data.items() if name in names and isinstance(value, str)}
         )

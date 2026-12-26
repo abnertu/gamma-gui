@@ -121,8 +121,10 @@ def _catalog(settings: Settings, summary: bool) -> None:
 def _set(settings: Settings, key: Key, value: str) -> None:
     catalog = Catalog.load(settings)
 
-    if key in {option.key for option in catalog.options}:
-        catalog.change(catalog.option(key), value)
+    if option := catalog.owner(key):
+        catalog.change(option, catalog.from_file(option, key, value))
+    elif settings.get(key) is None:
+        raise ValueError(f"the files do not hold {key}")
     else:
         settings.set(key, value)
 

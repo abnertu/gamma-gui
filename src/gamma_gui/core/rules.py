@@ -73,6 +73,37 @@ CONSOLE_LINKS = {
     "ssfx_module/water/ssr_res_mcm": ConsoleLink("ssfx_water", 0, _inverse),
 }
 
+
+@dataclass(frozen=True)
+class ConsoleOption:
+    """A number of the console that no menu of the game shows, with the limits of the engine."""
+
+    command: str
+    # The built-in option that it follows on the page.
+    after: str
+    # In English in each language, like the labels of the game around it.
+    label: str
+    hint: str
+    default: float
+    minimum: float
+    maximum: float
+    step: float
+
+
+# From xr_ioc_cmd.cpp and ActorInput.cpp of xray-monolith, the engine of the modded executables.
+CONSOLE_OPTIONS = [
+    ConsoleOption(
+        "mouse_sens_vertical",
+        "control/general/mouse_sens",
+        "Vertical Sensitivity",
+        "How fast the view turns up and down. With 1, it turns at 75% of the speed to the sides. With 1.33, both speeds are equal.",
+        default=1,
+        minimum=0.1,
+        maximum=3,
+        step=0.01,
+    )
+]
+
 # Built-in options whose code only sends a console command: the command, and its value for each choice.
 CONSOLE_CHOICES = {
     "video/basic/screen_mode": ("rs_screenmode", {"1": "fullscreen", "2": "borderless", "3": "windowed"})

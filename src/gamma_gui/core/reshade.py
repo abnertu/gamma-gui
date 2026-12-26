@@ -8,7 +8,7 @@ import json
 import os
 import re
 from collections.abc import Iterator
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from enum import Enum, auto
 from hashlib import sha256
 from pathlib import Path
@@ -16,6 +16,7 @@ from pathlib import Path
 from gamma_gui.core.backups import state_folder
 from gamma_gui.core.errors import AppError
 from gamma_gui.core.guard import GameRunningError, running_programs
+from gamma_gui.core.identity import pack_folder
 from gamma_gui.core.install import Install, InstallError, find_without_case
 from gamma_gui.core.save import remove_leftover, replace_file
 
@@ -57,7 +58,10 @@ class _Manifest:
     # The added files, relative to the folder bin, with the digest of their content.
     files: dict[str, str] = field(default_factory=dict)
     folders: list[str] = field(default_factory=list)
-    before: str = ""
+    # The presets that the folder reshade-presets had before. They belong to the user and stay.
+    present: list[str] = field(default_factory=list)
+    # None if ReShade.ini had no such line.
+    before: str | None = ""
     selected: str = ""
 
 
@@ -103,6 +107,9 @@ class _Ini:
         if not self._path.is_file():
             raise InstallError("missing file: {}", self._path)
 
+    def has(self, key: str) -> bool:
+        return self._find(self._path.read_bytes(), key) is not None
+
     def get(self, key: str) -> str:
         found = self._find(self._path.read_bytes(), key)
 
@@ -121,6 +128,13 @@ class _Ini:
 
         if new != data:
             replace_file(self._path, new)
+
+    def drop_preset(self) -> None:
+        """Remove the line, for a file that did not have it."""
+        data = self._path.read_bytes()
+
+        if found := self._find(data, "PresetPath"):
+            replace_file(self._path, data[: found.start()] + re.sub(rb"^\r?\n", b"", data[found.end() :]))
 
     def resolve(self, value: str) -> Path | None:
         """Return the Linux path of a path that ReShade wrote."""
@@ -149,9 +163,9 @@ class Reshade:
 
     def __init__(self, install: Install) -> None:
         self._install = install
-        data = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share"
-        self.pack = Path(data) / "gamma-gui/reshade" / install.identity
-        self._record = state_folder() / "reshade" / f"{install.identity}.json"
+        identity = install.identity
+        self.pack = pack_folder() / identity
+        self._record = state_folder() / "reshade" / f"{identity}.json"
         self._bin = find_without_case(install.anomaly, "bin") or install.anomaly / "bin"
 
         if self._record.exists() and self._inside():
@@ -244,10 +258,17 @@ class Reshade:
         if self._record.exists():
             raise AppError("the ReShade files are already in the game")
 
-        manifest = _Manifest(before=ini.get("PresetPath"), selected="")
+        manifest = _Manifest(before=ini.get("PresetPath") if ini.has("PresetPath") else None)
+        manifest.present = [f"{_PRESETS}/{path.name}" for path in _presets_in(self._bin / _PRESETS)]
         sources = self._sources()
         names = {Path(name).stem: name for name in sources if name.startswith(_PRESETS)}
-        manifest.selected = self._find_preset(preset or self.selected or next(iter(names), ""), names)
+
+        if not names:
+            raise AppError("there is no ReShade preset to add")
+
+        # Without a request, the active preset can be one that the app does not have.
+        active = next((name for name in names if name.lower() == (self.selected or "").lower()), None)
+        manifest.selected = self._find_preset(preset or active or next(iter(names), ""), names)
 
         for name, path in sources.items():
             present = find_without_case(self._bin, name)
@@ -256,7 +277,11 @@ class Reshade:
                 # GAMMA or the user has this shader or texture already.
                 continue
 
-            if present is None or name.startswith(_PRESETS):
+            if present and name.startswith(_PRESETS):
+                # The user put this preset there.
+                continue
+
+            if present is None:
                 manifest.files[name] = _digest(path.read_bytes())
 
             if present and present.read_bytes() != path.read_bytes():
@@ -297,18 +322,27 @@ class Reshade:
         manifest = self._load()
         remove_leftover(self._bin / "ReShade.ini")
         sources = {name.lower() for name in self._sources()}
+        present = {name.lower() for name in manifest.present}
 
         for path in _presets_in(self._bin / _PRESETS):
             name = f"{_PRESETS}/{path.name}"
 
+            if name.lower() in present:
+                continue
+
             if name.lower() not in sources or manifest.files.get(name) != _digest(path.read_bytes()):
                 self._keep(name, path.read_bytes())
 
-        if self._inside() or self._selected_path() is None:
-            _Ini(self._bin).set_preset(manifest.before)
+        # Without ReShade.ini, for example after the user deleted ReShade, only the added files are left to remove.
+        if (self._bin / "ReShade.ini").is_file() and (self._inside() or self._selected_path() is None):
+            if manifest.before is None:
+                _Ini(self._bin).drop_preset()
+            else:
+                _Ini(self._bin).set_preset(manifest.before)
 
         for path in _presets_in(self._bin / _PRESETS):
-            path.unlink()
+            if f"{_PRESETS}/{path.name}".lower() not in present:
+                path.unlink()
 
         for name, digest in manifest.files.items():
             remove_leftover(self._bin / name)
@@ -364,16 +398,21 @@ class Reshade:
         return {name: path for name, path in below.items() if name.lower() not in names} | above
 
     def _keep(self, name: str, data: bytes) -> None:
-        """Store a file in the pack. The first version of a preset stays in a second folder."""
+        """Store a file in the pack. Each earlier version of a preset stays in a second folder."""
         target = find_without_case(self.pack, name) or self.pack / name
-        original = self.pack / "originals" / target.name
+        old = target.read_bytes() if name.startswith(_PRESETS) and target.exists() else data
 
-        if name.startswith(_PRESETS) and target.exists() and not original.exists():
-            old = target.read_bytes()
+        if old != data:
+            folder = self.pack / "originals"
+            original = folder / target.name
+            number = 2
 
-            if old != data:
-                original.parent.mkdir(parents=True, exist_ok=True)
-                replace_file(original, old)
+            while original.exists() and original.read_bytes() != old:
+                original = folder / f"{target.stem} ({number}){target.suffix}"
+                number += 1
+
+            folder.mkdir(parents=True, exist_ok=True)
+            replace_file(original, old)
 
         target.parent.mkdir(parents=True, exist_ok=True)
         replace_file(target, data)
@@ -423,7 +462,11 @@ class Reshade:
 
             if folder and folder.is_dir():
                 paths = folder.rglob("*") if deep else folder.iterdir()
-                found |= {path.name.lower(): path for path in paths if path.name.lower().endswith(suffix)}
+                found |= {
+                    path.name.lower(): path
+                    for path in paths
+                    if path.name.lower().endswith(suffix) and path.is_file()
+                }
 
         return found
 
@@ -447,7 +490,11 @@ class Reshade:
         return shaders, definitions
 
     def _load(self) -> _Manifest:
-        return _Manifest(**json.loads(self._record.read_bytes()))
+        # A newer version of the app can add fields.
+        names = {item.name for item in fields(_Manifest)}
+        data = json.loads(self._record.read_bytes())
+
+        return _Manifest(**{name: value for name, value in data.items() if name in names})
 
     def _store(self, manifest: _Manifest) -> None:
         self._record.parent.mkdir(parents=True, exist_ok=True)

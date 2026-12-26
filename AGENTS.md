@@ -4,6 +4,7 @@
 
 - The game owns its settings files while it runs. The app writes them only while the game is closed.
 - Mod Organizer 2 owns the state and the order of mods. The app reads `modlist.txt`, and only a GAMMA update writes it.
+- GAMMA owns `ReShade.ini`. The app changes only the line `PresetPath`, so the hotkeys and paths of the user stay.
 
 ## Code
 
@@ -13,6 +14,13 @@
 - Run mod scripts only inside the `bwrap` sandbox. They are third-party code.
 - Name the source file and the author, Mord3rca, in each file that derives from `gamma-launcher`. Its license requires the notice.
 - Add a Traditional Chinese entry to `i18n.py` for each new text of the app.
+- Give each new option, command and configuration key its description at the declaration. The reference pages come from there.
+
+## Files from other projects
+
+- Add a file only when its license allows distribution. Name its origin and license in the `README.md` of its folder.
+- Keep the content of these files unchanged, so that a reader can compare them with their origin.
+- Do not add `Clarity.fx` or `Clarity2.fx`. They have no license.
 
 ## Game files
 
@@ -52,8 +60,11 @@
 
 ## Validation
 
+- Install `stylua`, `luacheck` and `desktop-file-utils` for `just check`, in addition to the packages of `README.md`.
 - Run `just check` before each commit. It changes no file.
 - Run `just fmt` to fix the format.
+- Run `just reference` after you change the command line, the configuration or a built-in preset. `just check` fails on a stale page.
+- Compile a changed ReShade shader in the ReShade version of GAMMA. No tool of the repo checks shaders.
 
 ## Docs
 

@@ -35,6 +35,10 @@ class MainWindow(Adw.ApplicationWindow):
         self._presets_page: PresetsPage | None = None
         self._reshade_page: ReshadePage | None = None
 
+        self._change_folder = Gio.SimpleAction(name="change-folder", enabled=False)
+        self._change_folder.connect("activate", self._on_change_folder)
+        self.add_action(self._change_folder)
+
         self._stack = Adw.ViewStack()
         self._switcher = Adw.ViewSwitcher(stack=self._stack, policy=Adw.ViewSwitcherPolicy.WIDE)
         self._title = Adw.WindowTitle(title="GAMMA GUI")
@@ -90,19 +94,35 @@ class MainWindow(Adw.ApplicationWindow):
             languages.append(label, f"app.language::{code}")
 
         menu = Gio.Menu()
+        menu.append(self._translate("Change the game folder…"), "win.change-folder")
         menu.append_section(self._translate("Language"), languages)
 
         return menu
 
     def _show_setup(self, install: Install | None, message: str) -> None:
-        self._view.set_content(SetupPage(install, message, self._translate, self._on_install))
+        # The user can go back to an install that is open already.
+        cancel = self._show_pages if self.catalog else None
+        self._leave_pages()
+        self._view.set_content(SetupPage(install, message, self._translate, self._load, cancel))
 
-    def _on_install(self, install: Install) -> None:
-        self._config.anomaly, self._config.gamma = str(install.anomaly), str(install.gamma)
-        self._config.save()
-        self._load(install)
+    def _on_change_folder(self, *_: object) -> None:
+        if self.catalog:
+            install = self.catalog.settings.install
+            self._settle_changes(lambda: self._show_setup(install, ""))
+
+    def _leave_pages(self) -> None:
+        self._change_folder.set_enabled(False)
+        self._header.set_title_widget(self._title)
+        self._bar.set_reveal_child(False)
+
+    def _show_pages(self) -> None:
+        self._change_folder.set_enabled(True)
+        self._header.set_title_widget(self._switcher)
+        self._view.set_content(self._stack)
+        self._update_bar()
 
     def _load(self, install: Install) -> None:
+        self._leave_pages()
         self._view.set_content(
             Adw.StatusPage(
                 title=self._translate("Reading the options…"),
@@ -125,6 +145,15 @@ class MainWindow(Adw.ApplicationWindow):
     def _show_catalog(self, catalog: Catalog) -> None:
         translate = self._translate
         self.catalog = catalog
+        install = catalog.settings.install
+        # A folder that did not work never takes the place of the last good one.
+        self._config.anomaly, self._config.gamma = str(install.anomaly), str(install.gamma)
+        self._config.save()
+
+        for old in (self._settings_page, self._presets_page, self._reshade_page):
+            if old:
+                self._stack.remove(old)
+
         self._settings_page = SettingsPage(catalog, translate, self._update_bar)
         self._presets_page = PresetsPage(catalog, translate, self.save, self._restore, self._tell)
         self._stack.add_titled_with_icon(
@@ -133,13 +162,11 @@ class MainWindow(Adw.ApplicationWindow):
         self._stack.add_titled_with_icon(
             self._presets_page, "presets", translate("Presets"), "view-list-symbolic"
         )
-        self._reshade_page = ReshadePage(catalog.settings.install, translate, self._tell, self._notify)
+        self._reshade_page = ReshadePage(install, translate, self._tell, self._notify)
         self._stack.add_titled_with_icon(self._reshade_page, "reshade", "ReShade", "image-x-generic-symbolic")
-        self._header.set_title_widget(self._switcher)
-        self._view.set_content(self._stack)
+        self._show_pages()
         self._interrupted.set_revealed(catalog.settings.interrupted is not None)
         self._check_game()
-        self._update_bar()
 
     def _check_game(self) -> bool:
         self._running.set_revealed(self.catalog is not None and running_programs().game)
@@ -235,11 +262,26 @@ class MainWindow(Adw.ApplicationWindow):
         dialog.present(self)
 
     def _on_close(self, _: Gtk.Window) -> bool:
+        # The window closes after the answer, or at once if there is nothing to ask.
+        self._settle_changes(self.destroy)
+
+        return True
+
+    def _settle_changes(self, then: Callable[[], None]) -> None:
+        """Ask what to do with unsaved changes, then go on, unless the user cancels."""
         # An entry commits its text when it loses the focus.
         self.set_focus(None)
 
         if self.catalog is None or not self.catalog.settings.changes():
-            return False
+            then()
+            return
+
+        def answered(_: Adw.AlertDialog, response: str) -> None:
+            if response == "discard":
+                self._reload()
+
+            if response == "discard" or (response == "save" and self.save()):
+                then()
 
         translate = self._translate
         dialog = Adw.AlertDialog(
@@ -251,11 +293,5 @@ class MainWindow(Adw.ApplicationWindow):
         dialog.add_response("save", translate("Save"))
         dialog.set_response_appearance("discard", Adw.ResponseAppearance.DESTRUCTIVE)
         dialog.set_response_appearance("save", Adw.ResponseAppearance.SUGGESTED)
-        dialog.connect("response", self._on_close_answer)
+        dialog.connect("response", answered)
         dialog.present(self)
-
-        return True
-
-    def _on_close_answer(self, _: Adw.AlertDialog, response: str) -> None:
-        if response == "discard" or (response == "save" and self.save()):
-            self.destroy()

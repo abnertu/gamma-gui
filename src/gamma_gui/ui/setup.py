@@ -23,7 +23,12 @@ class SetupPage(Adw.Bin):
     """Ask for the Anomaly folder and the GAMMA folder."""
 
     def __init__(
-        self, install: Install | None, message: str, translate: Translator, chosen: Callable[[Install], None]
+        self,
+        install: Install | None,
+        message: str,
+        translate: Translator,
+        chosen: Callable[[Install], None],
+        cancel: Callable[[], None] | None = None,
     ) -> None:
         super().__init__()
         self._translate = translate
@@ -32,6 +37,8 @@ class SetupPage(Adw.Bin):
             "anomaly": install.anomaly if install else None,
             "gamma": install.gamma if install else None,
         }
+        # The folders that the user chose on this page.
+        self._picked: set[str] = set()
         self._rows: dict[str, Adw.ActionRow] = {}
 
         group = Adw.PreferencesGroup()
@@ -45,14 +52,20 @@ class SetupPage(Adw.Bin):
             self._rows[name] = row
 
         self._error = Gtk.Label(label=message, wrap=True, css_classes=["error"], visible=bool(message))
-        self._open = Gtk.Button(
-            label=translate("Open"), halign=Gtk.Align.CENTER, css_classes=["pill", "suggested-action"]
-        )
+        self._open = Gtk.Button(label=translate("Open"), css_classes=["pill", "suggested-action"])
         self._open.connect("clicked", self._on_open)
+        buttons = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER)
+
+        if cancel:
+            back = Gtk.Button(label=translate("Cancel"), css_classes=["pill"])
+            back.connect("clicked", lambda _: cancel())
+            buttons.append(back)
+
+        buttons.append(self._open)
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24)
 
-        for child in (group, self._error, self._open):
+        for child in (group, self._error, buttons):
             box.append(child)
 
         self.set_child(
@@ -82,12 +95,18 @@ class SetupPage(Adw.Bin):
             # The user closed the dialog.
             return
 
-        if path is None:
-            return
+        if path:
+            self.set_folder(name, Path(path))
 
-        self._folders[name] = Path(path)
+    def set_folder(self, name: str, folder: Path) -> None:
+        """Take a folder, and the other folder beside it, unless the user chose that one too."""
+        self._folders[name] = folder
+        self._picked.add(name)
         other = "gamma" if name == "anomaly" else "anomaly"
-        self._folders[other] = self._folders[other] or _sibling(Path(path), other)
+
+        if other not in self._picked:
+            self._folders[other] = _sibling(folder, other) or self._folders[other]
+
         self._refresh()
 
     def _on_open(self, _: Gtk.Button) -> None:
