@@ -2,7 +2,7 @@
 
 import json
 import os
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
 from gamma_gui.i18n import DEFAULT_LANGUAGE, LANGUAGES
@@ -20,6 +20,8 @@ class Config:
     """The settings that the user can change in the app."""
 
     language: str = DEFAULT_LANGUAGE
+    anomaly: str = ""
+    gamma: str = ""
 
     @classmethod
     def load(cls) -> Config:
@@ -29,9 +31,18 @@ class Config:
         except OSError, ValueError:
             return cls()
 
-        language = data.get("language") if isinstance(data, dict) else None
+        if not isinstance(data, dict):
+            return cls()
 
-        return cls(language=language if language in LANGUAGES else DEFAULT_LANGUAGE)
+        names = {field.name for field in fields(cls)}
+        config = cls(
+            **{name: value for name, value in data.items() if name in names and isinstance(value, str)}
+        )
+
+        if config.language not in LANGUAGES:
+            config.language = DEFAULT_LANGUAGE
+
+        return config
 
     def save(self) -> None:
         """Replace the file in one step, so that a crash cannot leave half of it."""

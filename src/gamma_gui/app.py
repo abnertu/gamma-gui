@@ -1,19 +1,20 @@
 """The entry point of the desktop app."""
 
-import sys
-
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Adw, Gio, GLib
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 from gamma_gui.config import Config
-from gamma_gui.i18n import Translator
 from gamma_gui.ui.window import MainWindow
 
 APPLICATION_ID = "io.github.abnertu.GammaGui"
+
+
+# Shows which row a search result opened.
+_STYLE = "row.found { background: alpha(@accent_bg_color, 0.25); }"
 
 
 class Application(Adw.Application):
@@ -28,9 +29,21 @@ class Application(Adw.Application):
         action.connect("activate", self._on_language)
         self.add_action(action)
 
+    def do_startup(self) -> None:
+        """Add the style of the app once, before the first window."""
+        Adw.Application.do_startup(self)
+        provider = Gtk.CssProvider()
+        provider.load_from_string(_STYLE)
+        display = Gdk.Display.get_default()
+
+        if display:
+            Gtk.StyleContext.add_provider_for_display(
+                display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+            )
+
     def do_activate(self) -> None:
         """Show the window. A second start of the app shows the same window."""
-        window = self.get_active_window() or MainWindow(self, Translator(self._config.language))
+        window = self.get_active_window() or MainWindow(self, self._config)
         window.present()
 
     def _on_language(self, action: Gio.SimpleAction, value: GLib.Variant | None) -> None:
@@ -42,12 +55,13 @@ class Application(Adw.Application):
         action.set_state(value)
 
         old = self.get_active_window()
-        MainWindow(self, Translator(self._config.language)).present()
+        # The new window takes over the unsaved changes, so the old one must not ask about them.
+        MainWindow(self, self._config, old.catalog if isinstance(old, MainWindow) else None).present()
 
         if old:
-            old.close()
+            old.destroy()
 
 
-def main() -> int:
+def run() -> int:
     """Run the app and return its exit code."""
-    return Application().run(sys.argv)
+    return Application().run([])

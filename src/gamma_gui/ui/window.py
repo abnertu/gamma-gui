@@ -1,48 +1,254 @@
-"""The main window."""
+"""The main window: load the install, show the pages and save the changes."""
 
-from gi.repository import Adw, Gio, Gtk
+from collections.abc import Callable
+from pathlib import Path
+from threading import Thread
 
+from gi.repository import Adw, Gio, GLib, Gtk
+
+from gamma_gui.config import Config
+from gamma_gui.core.backups import Backup
+from gamma_gui.core.catalog import Catalog
+from gamma_gui.core.errors import explain
+from gamma_gui.core.guard import GameRunningError, running_programs
+from gamma_gui.core.install import Install
+from gamma_gui.core.save import ChangedOnDiskError
+from gamma_gui.core.settings import Settings
 from gamma_gui.i18n import LANGUAGES, Translator
+from gamma_gui.ui.presets import PresetsPage
+from gamma_gui.ui.settings import SettingsPage
+from gamma_gui.ui.setup import SetupPage
+
+_GAME_CHECK_SECONDS = 5
 
 
 class MainWindow(Adw.ApplicationWindow):
-    """Show the pages of the app in one language."""
+    """Show the app in one language. A catalog from an earlier window keeps its unsaved changes."""
 
-    def __init__(self, application: Adw.Application, translate: Translator) -> None:
-        super().__init__(application=application, title="GAMMA GUI", default_width=1100, default_height=720)
-        stack = Adw.ViewStack()
-        pages = (
-            (
-                "settings",
-                "Settings",
-                "preferences-system-symbolic",
-                "No settings loaded",
-                "The settings editor is not built yet.",
-            ),
-            ("presets", "Presets", "view-list-symbolic", "No presets yet", "Presets are not built yet."),
-        )
+    def __init__(self, application: Adw.Application, config: Config, catalog: Catalog | None = None) -> None:
+        super().__init__(application=application, title="GAMMA GUI", default_width=1180, default_height=780)
+        self._config = config
+        self._translate = translate = Translator(config.language)
+        self.catalog = catalog
+        self._settings_page: SettingsPage | None = None
+        self._presets_page: PresetsPage | None = None
 
-        for name, title, icon, heading, description in pages:
-            page = Adw.StatusPage(
-                title=translate(heading), description=translate(description), icon_name=icon
+        self._stack = Adw.ViewStack()
+        self._switcher = Adw.ViewSwitcher(stack=self._stack, policy=Adw.ViewSwitcherPolicy.WIDE)
+        self._title = Adw.WindowTitle(title="GAMMA GUI")
+        self._header = Adw.HeaderBar(title_widget=self._title)
+        self._header.pack_end(
+            Gtk.MenuButton(
+                icon_name="open-menu-symbolic",
+                menu_model=self._build_menu(),
+                tooltip_text=translate("Main menu"),
             )
-            stack.add_titled_with_icon(page, name, translate(title), icon)
+        )
+        self._running = Adw.Banner(title=translate("The game runs. Close it before you save."))
+        self._interrupted = Adw.Banner(
+            title=translate("The last save did not finish. The two settings files do not match."),
+            button_label=translate("Restore the backup"),
+        )
+        self._interrupted.connect("button-clicked", self._on_restore)
 
+        self._count = Gtk.Label()
+        discard = Gtk.Button(label=translate("Discard"))
+        discard.connect("clicked", lambda _: self._reload())
+        save = Gtk.Button(label=translate("Save"), css_classes=["suggested-action"])
+        save.connect("clicked", lambda _: self.save())
+        bar = Gtk.ActionBar()
+        bar.pack_start(self._count)
+        bar.pack_end(save)
+        bar.pack_end(discard)
+        self._bar = Gtk.Revealer(child=bar)
+
+        self._view = Adw.ToolbarView()
+
+        for top in (self._header, self._interrupted, self._running):
+            self._view.add_top_bar(top)
+
+        self._view.add_bottom_bar(self._bar)
+        self._toasts = Adw.ToastOverlay(child=self._view)
+        self.set_content(self._toasts)
+        self.connect("close-request", self._on_close)
+        timer = GLib.timeout_add_seconds(_GAME_CHECK_SECONDS, self._check_game)
+        self.connect("destroy", lambda _: GLib.source_remove(timer))
+
+        if catalog:
+            self._show_catalog(catalog)
+        elif config.anomaly and config.gamma:
+            self._load(Install(Path(config.anomaly), Path(config.gamma)))
+        else:
+            self._show_setup(None, "")
+
+    def _build_menu(self) -> Gio.Menu:
         languages = Gio.Menu()
 
         for code, label in LANGUAGES.items():
             languages.append(label, f"app.language::{code}")
 
         menu = Gio.Menu()
-        menu.append_section(translate("Language"), languages)
+        menu.append_section(self._translate("Language"), languages)
 
-        header = Adw.HeaderBar(title_widget=Adw.ViewSwitcher(stack=stack, policy=Adw.ViewSwitcherPolicy.WIDE))
-        header.pack_end(
-            Gtk.MenuButton(
-                icon_name="open-menu-symbolic", menu_model=menu, tooltip_text=translate("Main menu")
+        return menu
+
+    def _show_setup(self, install: Install | None, message: str) -> None:
+        self._view.set_content(SetupPage(install, message, self._translate, self._on_install))
+
+    def _on_install(self, install: Install) -> None:
+        self._config.anomaly, self._config.gamma = str(install.anomaly), str(install.gamma)
+        self._config.save()
+        self._load(install)
+
+    def _load(self, install: Install) -> None:
+        self._view.set_content(
+            Adw.StatusPage(
+                title=self._translate("Reading the options…"),
+                description=self._translate("The first time takes a few seconds."),
+                child=Adw.Spinner(height_request=48),
             )
         )
 
-        view = Adw.ToolbarView(content=stack)
-        view.add_top_bar(header)
-        self.set_content(view)
+        def work() -> None:
+            try:
+                catalog = Catalog.load(Settings.load(install))
+            except Exception as error:
+                # Any failure must reach the window. The thread would otherwise leave it in this state.
+                GLib.idle_add(self._show_setup, install, explain(error, self._translate))
+            else:
+                GLib.idle_add(self._show_catalog, catalog)
+
+        Thread(target=work, daemon=True).start()
+
+    def _show_catalog(self, catalog: Catalog) -> None:
+        translate = self._translate
+        self.catalog = catalog
+        self._settings_page = SettingsPage(catalog, translate, self._update_bar)
+        self._presets_page = PresetsPage(catalog, translate, self.save, self._restore, self._tell)
+        self._stack.add_titled_with_icon(
+            self._settings_page, "settings", translate("Settings"), "preferences-system-symbolic"
+        )
+        self._stack.add_titled_with_icon(
+            self._presets_page, "presets", translate("Presets"), "view-list-symbolic"
+        )
+        self._header.set_title_widget(self._switcher)
+        self._view.set_content(self._stack)
+        self._interrupted.set_revealed(catalog.settings.interrupted is not None)
+        self._check_game()
+        self._update_bar()
+
+    def _check_game(self) -> bool:
+        self._running.set_revealed(self.catalog is not None and running_programs().game)
+
+        return GLib.SOURCE_CONTINUE
+
+    def _update_bar(self) -> None:
+        count = len(self.catalog.changed()) if self.catalog else 0
+        self._count.set_label(self._translate("Changed options: {}").format(count))
+        self._bar.set_reveal_child(count > 0)
+
+    def _refresh(self) -> None:
+        if self._settings_page:
+            self._settings_page.refresh()
+
+        if self._presets_page:
+            self._presets_page.refresh()
+
+        self._update_bar()
+
+    def _reload(self) -> None:
+        if self.catalog:
+            self.catalog.settings.reload()
+            self._refresh()
+
+    def save(self, reason: str = "settings page") -> bool:
+        """Save the changes. Return False if a dialog explains why this did not work."""
+        translate = self._translate
+
+        if self.catalog is None:
+            return True
+
+        try:
+            self.catalog.settings.save(reason)
+        except GameRunningError:
+            self._tell(
+                translate("Close the game first"),
+                translate("The game writes its settings when it closes, and would overwrite your changes."),
+            )
+        except ChangedOnDiskError:
+            self._ask(
+                translate("Another program changed the settings"),
+                translate("Nothing was saved. Load the new values, then make your changes again."),
+                translate("Load the new values"),
+                self._reload,
+            )
+        except OSError as error:
+            self._tell(translate("The settings were not saved"), explain(error, self._translate))
+        else:
+            self._refresh()
+            self._toasts.add_toast(
+                Adw.Toast(title=translate("Saved. The next start of the game uses the values."))
+            )
+
+            return True
+
+        return False
+
+    def _on_restore(self, _: Adw.Banner) -> None:
+        if self.catalog and (backup := self.catalog.settings.interrupted):
+            self._restore(backup)
+
+    def _restore(self, backup: Backup) -> None:
+        if self.catalog is None:
+            return
+
+        try:
+            self.catalog.settings.restore(backup)
+        except GameRunningError:
+            self._tell(self._translate("Close the game first"), "")
+            return
+        except (ChangedOnDiskError, OSError) as error:
+            self._tell(self._translate("The settings were not saved"), explain(error, self._translate))
+            return
+
+        self._interrupted.set_revealed(False)
+        self._refresh()
+        self._toasts.add_toast(Adw.Toast(title=self._translate("Restored.")))
+
+    def _tell(self, title: str, text: str) -> None:
+        dialog = Adw.AlertDialog(heading=title, body=text)
+        dialog.add_response("close", self._translate("Close"))
+        dialog.present(self)
+
+    def _ask(self, title: str, text: str, answer: str, action: Callable[[], None]) -> None:
+        dialog = Adw.AlertDialog(heading=title, body=text)
+        dialog.add_response("cancel", self._translate("Cancel"))
+        dialog.add_response("yes", answer)
+        dialog.connect("response", lambda _, response: action() if response == "yes" else None)
+        dialog.present(self)
+
+    def _on_close(self, _: Gtk.Window) -> bool:
+        # An entry commits its text when it loses the focus.
+        self.set_focus(None)
+
+        if self.catalog is None or not self.catalog.settings.changes():
+            return False
+
+        translate = self._translate
+        dialog = Adw.AlertDialog(
+            heading=translate("Save your changes?"),
+            body=translate("The changes are lost if you do not save them."),
+        )
+        dialog.add_response("cancel", translate("Cancel"))
+        dialog.add_response("discard", translate("Discard"))
+        dialog.add_response("save", translate("Save"))
+        dialog.set_response_appearance("discard", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.set_response_appearance("save", Adw.ResponseAppearance.SUGGESTED)
+        dialog.connect("response", self._on_close_answer)
+        dialog.present(self)
+
+        return True
+
+    def _on_close_answer(self, _: Adw.AlertDialog, response: str) -> None:
+        if response == "discard" or (response == "save" and self.save()):
+            self.destroy()

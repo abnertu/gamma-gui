@@ -9,7 +9,7 @@ requires-python = ">=3.14"
 dependencies = ["pygobject>=3.50,<4"]
 
 [project.scripts]
-gamma-gui = "gamma_gui.app:main"
+gamma-gui = "gamma_gui.cli:main"
 
 [dependency-groups]
 dev = [
@@ -31,8 +31,8 @@ extend-exclude = ["scripts/blank-lines.py"]
 select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF"]
 # The formatter owns the line length.
 ignore = ["E501"]
-# Full-width punctuation belongs to the Traditional Chinese text.
-allowed-confusables = ["，", "：", "？", "！", "（", "）", "；"]
+# Full-width punctuation belongs to the Traditional Chinese text. The interface shows the last two on purpose.
+allowed-confusables = ["，", "：", "？", "！", "（", "）", "；", "›", "–"]
 
 [tool.ruff.lint.per-file-ignores]
 # gi.require_version must run before the import of each GTK module.
@@ -41,7 +41,9 @@ allowed-confusables = ["，", "：", "？", "！", "（", "）", "；"]
 [tool.mypy]
 python_version = "3.14"
 strict = true
-files = ["src"]
+files = ["src", "tests"]
+mypy_path = ["src", "tests"]
+explicit_package_bases = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

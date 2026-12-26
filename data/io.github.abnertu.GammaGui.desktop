@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=GAMMA GUI
+Comment=Configure S.T.A.L.K.E.R. GAMMA without starting the game
+Comment[zh_TW]=不必進入遊戲就能設定 S.T.A.L.K.E.R. GAMMA
+Exec=gamma-gui
+Icon=io.github.abnertu.GammaGui
+Categories=Game;
+Keywords=stalker;anomaly;gamma;settings;presets;
+StartupNotify=true

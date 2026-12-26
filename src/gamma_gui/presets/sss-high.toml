@@ -1,0 +1,12 @@
+name = "SSS High"
+description = "Sharper sun shadows, reflections and indirect light of Screen Space Shaders, for a fast graphics card."
+
+[mcm]
+"ssfx_module/ssr/quality_mcm" = "2"
+"ssfx_module/il/res_mcm" = "0.3"
+"ssfx_module/shw_cascades/resolution_1_mcm" = "2048"
+"ssfx_module/shw_cascades/resolution_2_mcm" = "2560"
+"ssfx_module/shw_cascades/resolution_3_mcm" = "3072"
+"ssfx_module/shadows/lod_max_mcm" = "1"
+"ssfx_module/sss/quality_dir_mcm" = "18"
+"ssfx_module/sss/quality_point_mcm" = "6"
