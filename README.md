@@ -2,7 +2,7 @@
 
 Install, update and configure [S.T.A.L.K.E.R. GAMMA](https://github.com/Grokitach/Stalker_GAMMA) on Linux without starting the game.
 
-![Python](https://img.shields.io/badge/Python-3.14%2B-3776AB?logo=python&logoColor=white)
+[![Python](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fabnertu%2Fgamma-gui%2Fmain%2Fpyproject.toml&query=%24.project%5B%27requires-python%27%5D&label=Python&color=3776AB&logo=python&logoColor=white)](https://www.python.org/)
 
 - Change the options of the game and of its mods in one window, with search, limits and defaults.
 - Apply a preset, such as `SSS High`, and see each change before you save it.
@@ -20,13 +20,15 @@ You need these packages. The names are from Arch Linux:
 sudo pacman -S --needed python uv just git gcc pkgconf gtk4 libadwaita gobject-introspection-runtime luajit bubblewrap 7zip
 ```
 
-Python must be version 3.14 or later. Then run this command in a clone of this repo:
+Python must be version 3.14 or later. Then run these commands:
 
 ```bash
+git clone https://github.com/abnertu/gamma-gui.git
+cd gamma-gui
 just install
 ```
 
-It installs the app for your user, with an entry in the application menu. Run it again after an update of the clone.
+They install the app for your user, with an entry in the application menu. For a new version, run `git pull` and `just install` in the same folder.
 
 To remove the app, run `just uninstall`. Your settings, presets and backups stay. If you added ReShade files, remove them on the ReShade page first.
 
@@ -134,7 +136,7 @@ The app keeps its own files in these folders. A set `XDG_CONFIG_HOME`, `XDG_STAT
 | Folder | Content |
 |---|---|
 | `~/.config/gamma-gui` | [configuration](docs/reference/configuration.md) and your presets |
-| `~/.local/state/gamma-gui` | backups, the list of added ReShade files, the files that a reinstall replaced (`reshade/replaced`), the places of the game, and the known files of each install |
+| `~/.local/state/gamma-gui` | backups, the records of each install and of the added ReShade files, and the files that a reinstall replaced (`reshade/replaced`) |
 | `~/.local/share/gamma-gui` | ReShade files that you imported or edited |
 | `~/.cache/gamma-gui` | menus of the mods, read again when it is missing |
 
@@ -150,4 +152,9 @@ The menus of the mods are Lua scripts. The app runs them to read the options, in
 
 ## License
 
-GAMMA GUI has the [GNU General Public License, version 3](LICENSE). The engine for updates follows the rules of [gamma-launcher](https://github.com/Mord3rca/gamma-launcher) by Mord3rca, which has the same license. Some files come from other projects and keep their own licenses: the [ReShade files](src/gamma_gui/reshade/README.md) have the MIT license or CC0, and the [icon](data/README.md) and the [pictures for Steam](src/gamma_gui/art/README.md) have the GNU Affero General Public License, version 3.
+GAMMA GUI has the [GNU General Public License, version 3](LICENSE). The engine for updates follows the rules of [gamma-launcher](https://github.com/Mord3rca/gamma-launcher) by Mord3rca, which has the same license.
+
+Some files come from other projects and keep their own licenses:
+
+- The [ReShade files](src/gamma_gui/reshade/README.md) have the MIT license or CC0.
+- The [icon](data/README.md) and the [pictures for Steam](src/gamma_gui/art/README.md) have the GNU Affero General Public License, version 3.

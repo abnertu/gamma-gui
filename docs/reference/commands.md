@@ -9,7 +9,7 @@ Without a command, `gamma-gui` opens the window.
 ```text
 usage: gamma-gui [-h] COMMAND ...
 
-Configure S.T.A.L.K.E.R. GAMMA without starting the game.
+Install, update and configure S.T.A.L.K.E.R. GAMMA without starting the game.
 
 positional arguments:
   COMMAND

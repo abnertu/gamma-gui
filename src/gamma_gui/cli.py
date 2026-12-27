@@ -36,7 +36,8 @@ class _Parser(argparse.ArgumentParser):
 def build_parser() -> argparse.ArgumentParser:
     """Return the parser. The reference documentation comes from it too."""
     parser: argparse.ArgumentParser = _Parser(
-        prog="gamma-gui", description="Configure S.T.A.L.K.E.R. GAMMA without starting the game."
+        prog="gamma-gui",
+        description="Install, update and configure S.T.A.L.K.E.R. GAMMA without starting the game.",
     )
     commands = parser.add_subparsers(dest="command", metavar="COMMAND")
     root = argparse.ArgumentParser(add_help=False)
