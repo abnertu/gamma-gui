@@ -18,6 +18,7 @@ from gamma_gui.core.errors import AppError
 from gamma_gui.core.guard import GameRunningError, running_programs
 from gamma_gui.core.identity import pack_folder
 from gamma_gui.core.install import Install, InstallError, find_without_case
+from gamma_gui.core.pending import require_idle
 from gamma_gui.core.save import remove_leftover, replace_file
 
 # The presets, shaders and textures that come with the app.
@@ -181,6 +182,18 @@ class _Ini:
         return re.compile(rb"^" + key.encode() + rb"=([^\r\n]*)", re.MULTILINE).search(
             data, general.start(), general.end()
         )
+
+
+def added_files(anomaly: Path, identity: str) -> set[Path]:
+    """Return the files that the app added to the game."""
+    folder = find_without_case(anomaly, "bin") or anomaly / "bin"
+
+    try:
+        names = json.loads((state_folder() / "reshade" / f"{identity}.json").read_bytes())["files"]
+    except FileNotFoundError:
+        return set()
+
+    return {path for name in names if (path := find_without_case(folder, name))}
 
 
 class Reshade:
@@ -473,6 +486,8 @@ class Reshade:
         if running_programs().game:
             raise GameRunningError
 
+        require_idle(self.identity)
+
         if not self._record.exists():
             return
 
@@ -583,6 +598,8 @@ class Reshade:
         """Raise an error if the game runs, or if a mod holds files of the app or one of the other files."""
         if running_programs().game:
             raise GameRunningError
+
+        require_idle(self.identity)
 
         if holder := self._find_holder(others):
             raise HiddenFilesError(

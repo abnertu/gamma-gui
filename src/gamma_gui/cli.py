@@ -4,8 +4,10 @@ import argparse
 import shlex
 import sys
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 
+from gamma_gui import update_cli
 from gamma_gui.config import Config
 from gamma_gui.core.catalog import Catalog, GameOnlyError
 from gamma_gui.core.errors import AppError
@@ -18,6 +20,8 @@ from gamma_gui.core.reshade import Reshade
 from gamma_gui.core.save import ChangedOnDiskError
 from gamma_gui.core.settings import Key, Settings
 from gamma_gui.core.transfer import Import, export_settings
+from gamma_gui.engine.verify import Comparer, open_cache
+from gamma_gui.engine.web import CancelledError
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -74,6 +78,12 @@ def build_parser() -> argparse.ArgumentParser:
         "reinstall", parents=[root], help="replace the changed ReShade files too, and keep the old ones"
     )
     steps.add_parser("remove", parents=[root], help="take the added files out of the game")
+    commands.add_parser(
+        "verify",
+        parents=[root],
+        help="compare the files of GAMMA and Anomaly with their version, without a change",
+    )
+    _add_updates(commands, root)
     export = commands.add_parser("export", parents=[root], help="write all settings to one ZIP file")
     export.add_argument("file", type=Path, help="path of the new file")
     load = commands.add_parser("import", parents=[root], help="read all settings from an export")
@@ -92,6 +102,59 @@ def build_parser() -> argparse.ArgumentParser:
     restore.add_argument("backup", help="name of a backup")
 
     return parser
+
+
+def _add_updates(
+    commands: argparse._SubParsersAction[argparse.ArgumentParser], root: argparse.ArgumentParser
+) -> None:
+    update = commands.add_parser(
+        "update", parents=[root], help="bring GAMMA and its mods to the newest version, after a question"
+    )
+    update.add_argument("--check", action="store_true", help="only list what an update changes")
+    update.add_argument(
+        "--keep",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="leave a mod in its place that GAMMA does not have any more. Repeat it for more mods",
+    )
+    update.add_argument(
+        "--no-keep",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="take back an earlier --keep, so that the mod goes to the backup. Repeat it for more mods",
+    )
+    install = commands.add_parser(
+        "install", help="install Anomaly, Mod Organizer 2 and GAMMA into empty folders, after a question"
+    )
+    install.add_argument(
+        "--root", type=Path, required=True, help="folder for the new folders anomaly and gamma"
+    )
+    install.add_argument(
+        "--cache",
+        type=Path,
+        help="folder for the downloads. It can be the one of gamma-launcher "
+        "(default: gamma-launcher-cache in the root)",
+    )
+
+    for command in (update, install):
+        command.add_argument("--yes", action="store_true", help="do not ask")
+        command.add_argument(
+            "--skip",
+            action="append",
+            default=[],
+            metavar="NAME",
+            help="go on without a mod that nobody can download. Repeat it for more mods",
+        )
+        command.add_argument(
+            "--file",
+            action="append",
+            nargs=2,
+            default=[],
+            metavar=("NAME", "PATH"),
+            help="use a file that you downloaded for a mod whose page the app cannot read",
+        )
 
 
 def _install(root: Path | None) -> Install:
@@ -319,7 +382,49 @@ def _import(install: Install, arguments: argparse.Namespace) -> None:
         print(f"ReShade preset: {plan.reshade}")
 
 
-def _run(arguments: argparse.Namespace) -> None:
+def _show_progress(text: str) -> Callable[[int, int], None]:
+    def show(done: int, total: int) -> None:
+        if sys.stderr.isatty():
+            print(f"\r{text}: {done} of {total}", end="\n" if done == total else "", file=sys.stderr)
+
+    return show
+
+
+def _verify(install: Install) -> None:
+    result = Comparer(install, open_cache(install)).installed(_show_progress("files"))
+
+    for name, difference in sorted(result.differences.items()):
+        for text, paths in (
+            ("missing", difference.missing),
+            ("another version", difference.old),
+            ("changed or added by you", difference.own),
+        ):
+            for path in sorted(paths):
+                print(
+                    f"{text}: {printable('/'.join(part for part in (name or 'Anomaly', path) if part != '/'))}"
+                )
+
+    for name in result.layout.missing:
+        print(f"not checked, because the cache does not hold its archive: {name}")
+
+    print(f"version: {result.record.revision[:8]}")
+    print(f"checked files: {len(result.record.files)}")
+    print(f"folders with differences: {len(result.differences)}")
+
+
+def _run(arguments: argparse.Namespace) -> int:
+    if arguments.command == "install":
+        return update_cli.install(Install.from_root(arguments.root), arguments)
+
+    if arguments.command == "update":
+        return update_cli.update(_install(arguments.root), arguments)
+
+    _run_other(arguments)
+
+    return 0
+
+
+def _run_other(arguments: argparse.Namespace) -> None:
     if arguments.command == "preset":
         _preset(arguments)
         return
@@ -332,6 +437,10 @@ def _run(arguments: argparse.Namespace) -> None:
 
     if arguments.command == "status":
         _status(install)
+        return
+
+    if arguments.command == "verify":
+        _verify(install)
         return
 
     if arguments.command == "export":
@@ -378,7 +487,10 @@ def main() -> int:
         return run()
 
     try:
-        _run(arguments)
+        return _run(arguments)
+    except CancelledError:
+        print("gamma-gui: stopped. Run the command again to go on", file=sys.stderr)
+        return 130
     except GameRunningError:
         print(
             "gamma-gui: close the game first. It would overwrite the change when it closes", file=sys.stderr
@@ -393,5 +505,3 @@ def main() -> int:
     except (AppError, ValueError, OSError) as error:
         print(f"gamma-gui: {error}", file=sys.stderr)
         return 1
-
-    return 0

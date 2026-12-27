@@ -77,16 +77,20 @@ class Install:
 
         return path
 
-    def enabled_mods(self) -> list[str]:
-        """Return the enabled mods. The first one wins over the others."""
+    @property
+    def mod_list(self) -> Path:
+        """The file with the order and the switches of the mods in the selected profile."""
         settings = self._require(self.gamma / "ModOrganizer.ini").read_text("utf-8", "replace")
         profile = re.search(r"^selected_profile=(?:@ByteArray\((.*)\)|(.*?))\s*$", settings, re.MULTILINE)
 
         if profile is None:
             raise InstallError("Mod Organizer 2 has no selected profile")
 
-        mod_list = self._require(self.gamma / "profiles" / (profile[1] or profile[2]) / "modlist.txt")
-        lines = mod_list.read_text("utf-8-sig").splitlines()
+        return self._require(self.gamma / "profiles" / (profile[1] or profile[2]) / "modlist.txt")
+
+    def enabled_mods(self) -> list[str]:
+        """Return the enabled mods. The first one wins over the others."""
+        lines = self.mod_list.read_text("utf-8-sig").splitlines()
 
         return [line[1:].strip() for line in lines if line.startswith("+")]
 

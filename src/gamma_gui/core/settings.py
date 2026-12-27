@@ -8,6 +8,7 @@ from gamma_gui.core.backups import Backup, Backups
 from gamma_gui.core.guard import GameRunningError, running_programs
 from gamma_gui.core.install import Install
 from gamma_gui.core.ltx import ConsoleFile, LtxFile, OptionsFile
+from gamma_gui.core.pending import require_idle
 from gamma_gui.core.save import Journal, require_unchanged
 
 _USER = "user"
@@ -108,8 +109,11 @@ class Settings:
         """Read the files again and drop the changes that are not saved."""
         self._read()
 
-    def save(self, reason: str = "") -> bool:
-        """Back up and replace the changed files. Return False if nothing changed."""
+    def save(self, reason: str = "", *, updating: bool = False) -> bool:
+        """Back up and replace the changed files. Return False if nothing changed.
+
+        Only an update of GAMMA itself passes ``updating``. All others wait for its end.
+        """
         changes = {
             file.path: (file.original, data)
             for file in self._files
@@ -121,6 +125,9 @@ class Settings:
 
         if running_programs().game:
             raise GameRunningError
+
+        if not updating:
+            require_idle(self.backups.folder.name)
 
         # Both files, because a preset can depend on a value in the file that does not change.
         require_unchanged({file.path: file.original for file in self._files})

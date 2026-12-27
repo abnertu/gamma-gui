@@ -12,6 +12,7 @@ from hashlib import sha256
 from pathlib import Path
 
 from gamma_gui.core.backups import state_folder
+from gamma_gui.core.pending import job_path
 from gamma_gui.core.save import replace_file
 
 _MARKER = "appdata/gamma-gui.id"
@@ -49,14 +50,16 @@ def _has_records(name: str) -> bool:
     record = state_folder() / "reshade" / f"{name}.json"
 
     return record.exists() or any(
-        (base / name).is_dir() for base in (state_folder() / "backups", pack_folder())
+        (base / name).is_dir()
+        for base in (state_folder() / "backups", state_folder() / "installs", pack_folder())
     )
 
 
 def _find(place: list[str], places: dict[str, list[str]]) -> tuple[str, str | None]:
     """Return the name of an install, and the name of the install whose records it starts with."""
     marker = _read_marker(Path(place[0]))
-    known = next((name for name, other in places.items() if other == place), None)
+    names = [name for name, other in places.items() if other == place]
+    known = names[0] if names else None
 
     if marker in places and (places[marker] == place or _read_marker(Path(places[marker][0])) != marker):
         # It is in its place, or its old place does not hold it any more.
@@ -70,6 +73,10 @@ def _find(place: list[str], places: dict[str, list[str]]) -> tuple[str, str | No
         # Two folders gamma share this folder anomaly, and the marker names the other pair.
         return known, None
 
+    if not marker and (busy := next((name for name in names if job_path(name).exists()), None)):
+        # An update stopped before the marker was there. It must find its job again.
+        return busy, None
+
     number = 0
 
     while (name := sha256("\n".join([*place, *["again"] * number]).encode()).hexdigest()[:12]) in places:
@@ -80,6 +87,7 @@ def _find(place: list[str], places: dict[str, list[str]]) -> tuple[str, str | No
 
 
 def _copy_records(source: str, name: str) -> None:
+    # The unfinished update stays out, because it belongs to the files of one place.
     for folder in (state_folder() / "backups", pack_folder()):
         if (folder / source).is_dir():
             # The journal of an unfinished save names files of the other install.
@@ -91,15 +99,26 @@ def _copy_records(source: str, name: str) -> None:
     if record.is_file():
         replace_file(record.with_name(f"{name}.json"), record.read_bytes())
 
+    known = state_folder() / "installs" / source / "record.json"
 
-def identify(anomaly: Path, gamma: Path) -> str:
-    """Return a short name that differs between installs, and remember the place of the install."""
+    if known.is_file():
+        # It names the installed versions. The files of the copy have other times, so the app reads them again.
+        target = state_folder() / "installs" / name / "record.json"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        replace_file(target, known.read_bytes())
+
+
+def identify(anomaly: Path, gamma: Path, *, remember: bool = True) -> str:
+    """Return a short name that differs between installs, and remember the place of the install.
+
+    Without ``remember``, this writes nothing and returns the name that the install gets later.
+    """
     place = [str(anomaly.resolve()), str(gamma.resolve())]
     path = state_folder() / "installs.json"
     places = _read_places(path)
     name, source = _find(place, places)
 
-    if not (anomaly / "appdata/user.ltx").is_file():
+    if not remember or not (anomaly / "appdata/user.ltx").is_file():
         # A wrong folder gets no file.
         return name
 

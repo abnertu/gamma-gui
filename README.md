@@ -1,22 +1,23 @@
 # GAMMA GUI
 
-Configure [S.T.A.L.K.E.R. GAMMA](https://github.com/Grokitach/Stalker_GAMMA) on Linux without starting the game.
+Install, update and configure [S.T.A.L.K.E.R. GAMMA](https://github.com/Grokitach/Stalker_GAMMA) on Linux without starting the game.
 
 ![Python](https://img.shields.io/badge/Python-3.14%2B-3776AB?logo=python&logoColor=white)
 
 - Change the options of the game and of its mods in one window, with search, limits and defaults.
 - Apply a preset, such as `SSS High`, and see each change before you save it.
 - Add ReShade presets, select one and remove the files again.
+- Update GAMMA and its mods, and keep your own settings and mods.
 - Each save makes a backup of both settings files first.
 
-GAMMA GUI is not an official part of GAMMA. It works with an installed GAMMA and does not install the game.
+GAMMA GUI is not an official part of GAMMA.
 
 ## Install
 
-You need an installed GAMMA with Mod Organizer 2, and these packages. The names are from Arch Linux:
+You need these packages. The names are from Arch Linux:
 
 ```bash
-sudo pacman -S --needed python uv just git gcc pkgconf gtk4 libadwaita gobject-introspection-runtime luajit bubblewrap
+sudo pacman -S --needed python uv just git gcc pkgconf gtk4 libadwaita gobject-introspection-runtime luajit bubblewrap 7zip
 ```
 
 Python must be version 3.14 or later. Then run this command in a clone of this repo:
@@ -33,7 +34,7 @@ To remove the app, run `just uninstall`. Your settings, presets and backups stay
 
 1. Close the game. Mod Organizer 2 can stay open.
 2. Start `GAMMA GUI` from the application menu.
-3. Choose the folder of Anomaly and the folder of GAMMA. The app asks for them one time.
+3. Choose the folder of Anomaly and the folder of GAMMA. The app asks for them one time. Without GAMMA, read [Install GAMMA](#install-gamma).
 4. Change the options, then select `Save`. The next start of the game uses the values.
 
 The menu in the title bar changes the language and the game folder. The names of the options come from the game.
@@ -60,10 +61,38 @@ The part `ReShade of GAMMA` compares the ReShade in the game with the copy that 
 
 If a mod in Mod Organizer 2 holds ReShade files, turn it off first. The game reads the files of the mod instead.
 
+### Update GAMMA
+
+The page `GAMMA` updates GAMMA and its mods. It also takes over an install that `gamma-launcher` made.
+
+1. Select `Check for updates`. The check reads about 390 pages of ModDB with a pause of 2 seconds after each one, so it takes about 15 minutes. It changes nothing in the game.
+2. Look at the list of changes. For a mod that GAMMA does not have any more, you can select `Keep`. The app remembers it, and `Stop keeping` takes it back.
+3. Close the game and Mod Organizer 2.
+4. Select `Download and update`.
+
+The app builds only the mod folders that changed. These files stay yours:
+
+- A setting that you changed keeps your value. The other settings get the new values of GAMMA.
+- Your own mods stay, and so do the order and the switches of your mod list.
+- `ReShade.ini` stays as it is.
+- A file of GAMMA that you changed goes to `gamma-gui-backup` in the folder of GAMMA or Anomaly, if the update replaces it. So does a file whose origin the app cannot tell. The app never deletes this folder.
+
+If an update stops, select `Finish the update` before you play.
+
+ModDB can refuse a page to the app. The app does not pass a bot check. After too many requests, it stops, shows when you can check again if ModDB names a time, and begins the next check with the rest. It keeps the present file of that mod and names the page. The page of the app shows the reason for each mod. If such a page has a new version, download it in the browser and choose the file in the app. If a mod has no file at all, download it in the browser too. The app finds it in your download folder. You can also skip the mod.
+
+### Install GAMMA
+
+1. Select `Install GAMMA into new folders…` on the page that asks for the folders.
+2. Choose two empty folders and a folder for the downloads. The install needs about 180 GB.
+3. Select `Install`.
+4. Add `ModOrganizer.exe` to Steam, as the [guide of v1ld](https://gist.github.com/v1ld/e9069af307bd90495e0b345f3a260725) describes.
+5. Start Mod Organizer 2 one time, then select `Try again`.
+
 ### Move to another computer
 
 1. On the old computer, select `Export all settings…` in the menu of the title bar. The app writes one ZIP file.
-2. On the new computer, install GAMMA and start it one time.
+2. On the new computer, [install GAMMA](#install-gamma) and start it one time.
 3. Select `Import all settings…`. The app lists each change before it writes.
 
 The file holds the settings, the key bindings, your presets and your ReShade files. It does not hold saved games. The settings of the screen, the graphics card and the sound device stay as they are, unless you turn on their switch.
@@ -77,6 +106,8 @@ gamma-gui status
 gamma-gui get user:r__framelimit
 gamma-gui set user:r__framelimit 100
 gamma-gui preset show "SSS High"
+gamma-gui update --check
+gamma-gui verify
 ```
 
 Read [the commands](docs/reference/commands.md) for all of them.
@@ -88,9 +119,11 @@ The app keeps its own files in these folders. A set `XDG_CONFIG_HOME`, `XDG_STAT
 | Folder | Content |
 |---|---|
 | `~/.config/gamma-gui` | [configuration](docs/reference/configuration.md) and your presets |
-| `~/.local/state/gamma-gui` | backups, the list of added ReShade files, the files that a reinstall replaced (`reshade/replaced`) and the places of the game |
+| `~/.local/state/gamma-gui` | backups, the list of added ReShade files, the files that a reinstall replaced (`reshade/replaced`), the places of the game, and the known files of each install |
 | `~/.local/share/gamma-gui` | ReShade files that you imported or edited |
 | `~/.cache/gamma-gui` | menus of the mods, read again when it is missing |
+
+An update keeps its downloads in the cache folder of `gamma-launcher`, which `gamma/downloads` names.
 
 The app also puts the file `gamma-gui.id` in `anomaly/appdata`. With it, the app finds the backups and the ReShade files again after you move the game folder.
 
@@ -102,4 +135,4 @@ The menus of the mods are Lua scripts. The app runs them to read the options, in
 
 ## License
 
-GAMMA GUI has the [GNU General Public License, version 3](LICENSE). Some [ReShade files](src/gamma_gui/reshade/README.md) and the [icon](data/README.md) come from other projects.
+GAMMA GUI has the [GNU General Public License, version 3](LICENSE). The engine for updates follows the rules of [gamma-launcher](https://github.com/Mord3rca/gamma-launcher) by Mord3rca, which has the same license. Some [ReShade files](src/gamma_gui/reshade/README.md) and the [icon](data/README.md) come from other projects.

@@ -19,6 +19,9 @@ positional arguments:
     catalog   list the options of all menus
     preset    work with groups of values
     reshade   work with the ReShade presets and shaders
+    verify    compare the files of GAMMA and Anomaly with their version, without a change
+    update    bring GAMMA and its mods to the newest version, after a question
+    install   install Anomaly, Mod Organizer 2 and GAMMA into empty folders, after a question
     export    write all settings to one ZIP file
     import    read all settings from an export
     backups   list the backups, oldest first
@@ -246,6 +249,51 @@ usage: gamma-gui reshade remove [-h] [--root ROOT]
 options:
   -h, --help   show this help message and exit
   --root ROOT  folder that holds the folders anomaly and gamma (default: the folders from the app)
+```
+
+## `gamma-gui verify`
+
+```text
+usage: gamma-gui verify [-h] [--root ROOT]
+
+options:
+  -h, --help   show this help message and exit
+  --root ROOT  folder that holds the folders anomaly and gamma (default: the folders from the app)
+```
+
+## `gamma-gui update`
+
+```text
+usage: gamma-gui update [-h] [--root ROOT] [--check] [--keep NAME] [--no-keep NAME] [--yes]
+                        [--skip NAME] [--file NAME PATH]
+
+options:
+  -h, --help        show this help message and exit
+  --root ROOT       folder that holds the folders anomaly and gamma (default: the folders from the
+                    app)
+  --check           only list what an update changes
+  --keep NAME       leave a mod in its place that GAMMA does not have any more. Repeat it for more
+                    mods
+  --no-keep NAME    take back an earlier --keep, so that the mod goes to the backup. Repeat it for
+                    more mods
+  --yes             do not ask
+  --skip NAME       go on without a mod that nobody can download. Repeat it for more mods
+  --file NAME PATH  use a file that you downloaded for a mod whose page the app cannot read
+```
+
+## `gamma-gui install`
+
+```text
+usage: gamma-gui install [-h] --root ROOT [--cache CACHE] [--yes] [--skip NAME] [--file NAME PATH]
+
+options:
+  -h, --help        show this help message and exit
+  --root ROOT       folder for the new folders anomaly and gamma
+  --cache CACHE     folder for the downloads. It can be the one of gamma-launcher (default: gamma-
+                    launcher-cache in the root)
+  --yes             do not ask
+  --skip NAME       go on without a mod that nobody can download. Repeat it for more mods
+  --file NAME PATH  use a file that you downloaded for a mod whose page the app cannot read
 ```
 
 ## `gamma-gui export`

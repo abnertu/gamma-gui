@@ -9,3 +9,4 @@ The app writes `$XDG_CONFIG_HOME/gamma-gui/config.json`. Without this variable, 
 | `language` | `'en'` | Language of the window: `en` or `zh_TW`. |
 | `anomaly` | `''` | Folder of Anomaly. If it is empty, the window asks for it. |
 | `gamma` | `''` | Folder of GAMMA with `ModOrganizer.exe`. If it is empty, the window asks for it. |
+| `moddb_downloads` | `'automatic'` | How an update gets the files of ModDB. With `automatic`, the app downloads them. With `browser`, you download each one in the browser, as `robots.txt` of ModDB asks. |

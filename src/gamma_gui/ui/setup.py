@@ -29,6 +29,7 @@ class SetupPage(Adw.Bin):
         translate: Translator,
         chosen: Callable[[Install], None],
         cancel: Callable[[], None] | None = None,
+        new_install: Callable[[], None] | None = None,
     ) -> None:
         super().__init__()
         self._translate = translate
@@ -67,6 +68,15 @@ class SetupPage(Adw.Bin):
 
         for child in (group, self._error, buttons):
             box.append(child)
+
+        if new_install:
+            offer = Gtk.Button(
+                label=translate("Install GAMMA into new folders…"),
+                css_classes=["flat"],
+                halign=Gtk.Align.CENTER,
+            )
+            offer.connect("clicked", lambda _: new_install())
+            box.append(offer)
 
         self.set_child(
             Adw.StatusPage(

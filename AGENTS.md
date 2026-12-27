@@ -4,6 +4,7 @@
 
 - The game owns its settings files while it runs. The app writes them only while the game is closed.
 - Mod Organizer 2 owns the state and the order of mods. The app reads `modlist.txt`, and only a GAMMA update writes it.
+- GAMMA owns the mod folders that it ships and the files of `modpack_patches`. Only `engine/apply.py` writes them, and only while its job file exists.
 - GAMMA owns `ReShade.ini`. The app changes only the line `PresetPath`, so the hotkeys and paths of the user stay. Two actions write the whole file of GAMMA: `add-missing` when the file is missing, and `reinstall` also when it is damaged.
 
 ## Code
@@ -11,6 +12,8 @@
 - Load the `code-quality` skill before you change code.
 - Keep GTK imports inside `app.py` and `ui/`. The CLI and the tests use the other modules without a display.
 - Treat each path of the game as a setting. Other users have other folders.
+- Send no request to ModDB in a test. The local server of `tests/site_server.py` stands in for each site.
+- Do not add a way around a bot check of ModDB. The user passes it in the browser.
 - Run mod scripts only inside the `bwrap` sandbox. They are third-party code.
 - Name the source file and the author, Mord3rca, in each file that derives from `gamma-launcher`. Its license requires the notice.
 - Add a Traditional Chinese entry to `i18n.py` for each new text of the app.
@@ -25,6 +28,7 @@
 ## Game files
 
 - Develop and test on copies. Write to a real install only after the user approves that write.
+- Call `require_idle` before each new write to an install. A write during an unfinished update mixes two versions.
 - Never print or log a whole settings file. It holds personal data of the player.
 
 ## Git

@@ -7,6 +7,9 @@ from pathlib import Path
 
 from gamma_gui.i18n import DEFAULT_LANGUAGE, LANGUAGES
 
+# The ways to get a file from ModDB. The first one is the default.
+DOWNLOADS = ("automatic", "browser")
+
 
 def config_path() -> Path:
     """Return the path of the configuration file."""
@@ -32,6 +35,14 @@ class Config:
         metadata={"help": "Folder of GAMMA with `ModOrganizer.exe`. If it is empty, the window asks for it."},
     )
 
+    moddb_downloads: str = field(
+        default=DOWNLOADS[0],
+        metadata={
+            "help": "How an update gets the files of ModDB. With `automatic`, the app downloads them. "
+            "With `browser`, you download each one in the browser, as `robots.txt` of ModDB asks."
+        },
+    )
+
     @classmethod
     def load(cls) -> Config:
         """Read the file. A missing or damaged file gives the defaults."""
@@ -50,6 +61,9 @@ class Config:
 
         if config.language not in LANGUAGES:
             config.language = DEFAULT_LANGUAGE
+
+        if config.moddb_downloads not in DOWNLOADS:
+            config.moddb_downloads = DOWNLOADS[0]
 
         return config
 

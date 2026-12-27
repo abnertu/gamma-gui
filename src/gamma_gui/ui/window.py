@@ -16,7 +16,12 @@ from gamma_gui.core.install import Install
 from gamma_gui.core.save import ChangedOnDiskError
 from gamma_gui.core.settings import Settings
 from gamma_gui.core.transfer import Import, ImportPlan, export_settings
+from gamma_gui.engine.install import new_cache
+from gamma_gui.engine.verify import open_cache
+from gamma_gui.engine.web import Client
+from gamma_gui.engine.work import Phase, Work
 from gamma_gui.i18n import LANGUAGES, Translator
+from gamma_gui.ui.gamma import GammaPage, InstallPage, needs_first_start
 from gamma_gui.ui.presets import PresetsPage
 from gamma_gui.ui.reshade import ReshadePage
 from gamma_gui.ui.settings import SettingsPage
@@ -27,16 +32,29 @@ _GAME_CHECK_SECONDS = 5
 
 
 class MainWindow(Adw.ApplicationWindow):
-    """Show the app in one language. A catalog from an earlier window keeps its unsaved changes."""
+    """Show the app in one language. An earlier window can hand over its unsaved changes and its update."""
 
-    def __init__(self, application: Adw.Application, config: Config, catalog: Catalog | None = None) -> None:
+    def __init__(
+        self,
+        application: Adw.Application,
+        config: Config,
+        catalog: Catalog | None = None,
+        work: Work | None = None,
+    ) -> None:
         super().__init__(application=application, title="GAMMA GUI", default_width=1180, default_height=780)
         self._config = config
         self._translate = translate = Translator(config.language)
         self.catalog = catalog
+        self._close_after_work = False
         self._settings_page: SettingsPage | None = None
         self._presets_page: PresetsPage | None = None
         self._reshade_page: ReshadePage | None = None
+        self._gamma_page: GammaPage | None = None
+        # The update of the present install.
+        self.work = work
+
+        if work:
+            work.changed = self._announce_work
 
         self._change_folder = Gio.SimpleAction(name="change-folder", enabled=False)
         self._change_folder.connect("activate", self._on_change_folder)
@@ -92,6 +110,8 @@ class MainWindow(Adw.ApplicationWindow):
 
         if catalog:
             self._show_catalog(catalog)
+        elif work:
+            self._show_gamma_only()
         elif config.anomaly and config.gamma:
             self._load(Install(Path(config.anomaly), Path(config.gamma)))
         else:
@@ -117,11 +137,126 @@ class MainWindow(Adw.ApplicationWindow):
         # The user can go back to an install that is open already.
         cancel = self._show_pages if self.catalog else None
         self._leave_pages()
-        self._view.set_content(SetupPage(install, message, self._translate, self._load, cancel))
+        self._view.set_content(
+            SetupPage(install, message, self._translate, self._load, cancel, self._show_new_install)
+        )
+
+    def _show_new_install(self, message: str = "", folders: dict[str, Path] | None = None) -> None:
+        self._leave_pages()
+        self._view.set_content(
+            InstallPage(self._translate, self.make_install, self._leave_new_install, message, folders)
+        )
+
+    def _leave_new_install(self) -> None:
+        if self.catalog:
+            self._show_pages()
+        elif self._config.anomaly and self._config.gamma:
+            self._load(Install(Path(self._config.anomaly), Path(self._config.gamma)))
+        else:
+            self._show_setup(None, "")
+
+    def _announce_work(self) -> None:
+        # The call comes from the thread of the work.
+        GLib.idle_add(self._on_work)
+
+    def make_install(self, install: Install, cache: Path) -> None:
+        """Install GAMMA into new folders."""
+        browser = self._config.moddb_downloads == "browser"
+        self.work = Work(
+            install,
+            lambda: new_cache(cache, Client(), browser=browser),
+            self._announce_work,
+            new=True,
+        )
+        self.catalog = None
+
+        if self.work.phase is Phase.UNFINISHED:
+            self.work.finish()
+        else:
+            self.work.make(self._remember_folders)
+
+        self._show_gamma_only()
+
+    def _prepare_work(self, install: Install) -> None:
+        """Keep the work of the same install, because it can still run."""
+        if self.work and self.work.install == install:
+            return
+
+        browser = self._config.moddb_downloads == "browser"
+        self.work = Work(
+            install,
+            lambda: open_cache(install, Client(), browser=browser),
+            self._announce_work,
+        )
+
+    def _remember_folders(self) -> None:
+        # From here on, a stop leaves an unfinished update, which the next start of the app has to find.
+        if self.work:
+            install = self.work.install
+            self._config.anomaly = str(install.anomaly.resolve())
+            self._config.gamma = str(install.gamma.resolve())
+            self._config.save()
+
+    def _add_gamma_page(self) -> None:
+        assert self.work
+
+        if self._gamma_page:
+            self._stack.remove(self._gamma_page)
+
+        self._gamma_page = GammaPage(
+            self.work,
+            self._translate,
+            before_write=self._settle_changes,
+            started=self._remember_folders,
+            reload=lambda: self._load(self.work.install) if self.work else None,
+        )
+        self._stack.add_titled_with_icon(
+            self._gamma_page, "gamma", "GAMMA", "software-update-available-symbolic"
+        )
+
+    def _show_gamma_only(self) -> None:
+        """Show the update without the settings, which are not readable or not there yet."""
+        for page in (self._settings_page, self._presets_page, self._reshade_page):
+            if page:
+                self._stack.remove(page)
+
+        self._settings_page = self._presets_page = self._reshade_page = None
+        self._add_gamma_page()
+        self._leave_pages()
+        self._change_folder.set_enabled(True)
+        self._view.set_content(self._stack)
+
+    def _on_work(self) -> None:
+        """Show the end of a step. After an update, the settings are new too."""
+        work = self.work
+
+        if work is None:
+            return
+
+        if self._close_after_work:
+            self.destroy()
+        elif work.phase is Phase.DONE and not needs_first_start(work.install):
+            self._load(work.install)
+        elif work.phase is Phase.IDLE and work.is_new:
+            # Nothing is in the new folders yet, so the user can choose others.
+            message = explain(work.error, self._translate) if work.error else ""
+            folders = {
+                "anomaly": work.install.anomaly,
+                "gamma": work.install.gamma,
+                "cache": work.cache.folder,
+            }
+            self.work = None
+            self._show_new_install(message, folders)
+        elif self._gamma_page:
+            self._gamma_page.refresh()
 
     def _on_change_folder(self, *_: object) -> None:
-        if self.catalog:
-            install = self.catalog.settings.install
+        if self.work and self.work.phase is Phase.WORKING:
+            self._tell(
+                self._translate("An update runs"), self._translate("Cancel it first, or wait for its end.")
+            )
+        elif self.work:
+            install = self.work.install
             self._settle_changes(lambda: self._show_setup(install, ""))
 
     def _enable_actions(self, enabled: bool) -> None:
@@ -263,11 +398,22 @@ class MainWindow(Adw.ApplicationWindow):
                 catalog = Catalog.load(Settings.load(install))
             except Exception as error:
                 # Any failure must reach the window. The thread would otherwise leave it in this state.
-                GLib.idle_add(self._show_setup, install, explain(error, self._translate))
+                GLib.idle_add(self._show_failure, install, error)
             else:
                 GLib.idle_add(self._show_catalog, catalog)
 
         Thread(target=work, daemon=True).start()
+
+    def _show_failure(self, install: Install, error: Exception) -> None:
+        self._prepare_work(install)
+        assert self.work
+
+        if self.work.phase in (Phase.UNFINISHED, Phase.WORKING) or needs_first_start(install):
+            self.catalog = None
+            self._show_gamma_only()
+        else:
+            self.work = None
+            self._show_setup(install, explain(error, self._translate))
 
     def _show_catalog(self, catalog: Catalog) -> None:
         translate = self._translate
@@ -281,6 +427,8 @@ class MainWindow(Adw.ApplicationWindow):
             if old:
                 self._stack.remove(old)
 
+        self._prepare_work(install)
+
         self._settings_page = SettingsPage(catalog, translate, self._update_bar)
         self._presets_page = PresetsPage(catalog, translate, self.save, self._restore, self._tell)
         self._stack.add_titled_with_icon(
@@ -291,6 +439,11 @@ class MainWindow(Adw.ApplicationWindow):
         )
         self._reshade_page = ReshadePage(install, translate, self._tell, self._notify)
         self._stack.add_titled_with_icon(self._reshade_page, "reshade", "ReShade", "image-x-generic-symbolic")
+        self._add_gamma_page()
+
+        if self.work and self.work.phase is not Phase.IDLE:
+            self._stack.set_visible_child_name("gamma")
+
         self._show_pages()
         self._interrupted.set_revealed(catalog.settings.interrupted is not None)
         self._check_game()
@@ -340,7 +493,7 @@ class MainWindow(Adw.ApplicationWindow):
                 translate("Load the new values"),
                 self._reload,
             )
-        except OSError as error:
+        except (AppError, OSError) as error:
             self._tell(translate("The settings were not saved"), explain(error, self._translate))
         else:
             self._refresh()
@@ -363,7 +516,7 @@ class MainWindow(Adw.ApplicationWindow):
         except GameRunningError:
             self._tell(self._translate("Close the game first"), "")
             return
-        except (ChangedOnDiskError, OSError) as error:
+        except (AppError, OSError) as error:
             self._tell(self._translate("The settings were not saved"), explain(error, self._translate))
             return
 
@@ -389,10 +542,27 @@ class MainWindow(Adw.ApplicationWindow):
         dialog.present(self)
 
     def _on_close(self, _: Gtk.Window) -> bool:
+        if self.work and self.work.phase is Phase.WORKING:
+            self._ask(
+                self._translate("Stop the update?"),
+                self._translate("The window closes at the next safe place. You can go on later."),
+                self._translate("Stop and close"),
+                self._stop_and_close,
+            )
+
+            return True
+
         # The window closes after the answer, or at once if there is nothing to ask.
         self._settle_changes(self.destroy)
 
         return True
+
+    def _stop_and_close(self) -> None:
+        if self.work and self.work.phase is Phase.WORKING:
+            self._close_after_work = True
+            self.work.cancel()
+        else:
+            self.destroy()
 
     def _settle_changes(self, then: Callable[[], None]) -> None:
         """Ask what to do with unsaved changes, then go on, unless the user cancels."""
