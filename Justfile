@@ -16,13 +16,15 @@ check:
     just --fmt --check --unstable
     uv run --locked ruff format --check .
     uv run --locked ruff check .
-    uv run --locked python scripts/blank-lines.py src tests
+    uv run --locked python scripts/blank-lines.py src tests scripts
     uv run --locked mypy
     stylua --check src
     luacheck --quiet src
-    uv run --locked taplo fmt --check pyproject.toml
+    uv run --locked taplo fmt --check $(git ls-files '*.toml')
+    uv run --locked taplo lint $(git ls-files '*.toml')
     desktop-file-validate data/{{ id }}.desktop
     uv run --locked rumdl check .
+    uv run --locked rumdl fmt --check .
     uv run --locked python scripts/reference.py --check
     uv run --locked pytest -q
     git diff --check HEAD
@@ -30,11 +32,11 @@ check:
 # Format every tracked file.
 fmt:
     just --fmt --unstable
-    uv run --locked python scripts/blank-lines.py --fix src tests
+    uv run --locked python scripts/blank-lines.py --fix src tests scripts/make-lut.py scripts/reference.py
     uv run --locked ruff check --fix .
     uv run --locked ruff format .
     stylua src
-    uv run --locked taplo fmt pyproject.toml
+    uv run --locked taplo fmt $(git ls-files '*.toml')
     uv run --locked rumdl fmt .
 
 # Write docs/reference/ from the code.

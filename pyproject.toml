@@ -42,9 +42,14 @@ allowed-confusables = ["，", "：", "？", "！", "（", "）", "；", "›", "
 [tool.mypy]
 python_version = "3.14"
 strict = true
-files = ["src", "tests"]
+files = ["src", "tests", "scripts/make-lut.py", "scripts/reference.py"]
 mypy_path = ["src", "tests"]
 explicit_package_bases = true
+
+[[tool.mypy.overrides]]
+# Only `uv run --script scripts/make-lut.py` installs these two. The app does not need them.
+module = ["numpy.*", "PIL.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
