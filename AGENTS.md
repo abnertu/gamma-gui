@@ -14,7 +14,7 @@
 - Treat each path of the game as a setting. Other users have other folders.
 - Send no request to ModDB in a test. The local server of `tests/site_server.py` stands in for each site.
 - Do not add a way around a bot check of ModDB. The user passes it in the browser.
-- Of the files of Steam, change only the name and the icon of the own entry in `shortcuts.vdf` and the pictures of its number, only while Steam is closed, and with a backup. Never open `config.vdf`, `localconfig.vdf` or `loginusers.vdf`. Never show the number of an account or another entry.
+- Of the files of Steam, change only the name, the icon and the launch options of the own entry in `shortcuts.vdf` and the pictures of its number, only while Steam is closed, and with a backup. Never open `config.vdf`, `localconfig.vdf` or `loginusers.vdf`. Never show the number of an account or another entry.
 - Run mod scripts only inside the `bwrap` sandbox. They are third-party code.
 - Name the source file and the author, Mord3rca, in each file that derives from `gamma-launcher`. Its license requires the notice.
 - Add a Traditional Chinese entry to `i18n.py` for each new text of the app.

@@ -8,11 +8,13 @@ from gi.repository import Adw, Gdk, GLib, Gtk
 from gamma_gui.core.errors import AppError, explain
 from gamma_gui.engine import steam
 from gamma_gui.engine.components import SteamWork
+from gamma_gui.engine.launch import Launch
 from gamma_gui.engine.organizer import Organizer, windows_path
 from gamma_gui.engine.shortcuts import SteamError
-from gamma_gui.engine.steam import OPTIONAL, Entry, Setup
+from gamma_gui.engine.steam import OPTIONAL, Entry, Setup, SteamClosedError
 from gamma_gui.engine.steam_look import Plan
 from gamma_gui.i18n import Translator
+from gamma_gui.ui.steam_launch import LaunchDialog, screen_size
 from gamma_gui.ui.steam_look import LookDialog
 
 _POLL_MILLISECONDS = 700
@@ -83,6 +85,11 @@ class SteamSteps(Adw.Bin):
     def _look(self) -> bool:
         """Follow the changes that the user makes in Steam and in Mod Organizer."""
         setup, work = steam.look(self._install), self._work
+
+        if isinstance(self._current_error(), SteamClosedError) and steam.steam_runs():
+            # The user did what the message asks for.
+            self._error = work.error = None
+
         state = (
             setup,
             work.step,
@@ -196,11 +203,16 @@ class SteamSteps(Adw.Bin):
             row.add_prefix(Gtk.Image(icon_name="dialog-warning-symbolic"))
             rows.append(row)
 
-        if self._work.step == "look":
+        if self._work.step in ("look", "launch"):
             row = self._step(
                 "Exit Steam now",
                 self._translate(
                     "Select Steam > Exit in its menu. The app then writes the name and the pictures. "
+                    "The other steps wait for this."
+                )
+                if self._work.step == "look"
+                else self._translate(
+                    "Select Steam > Exit in its menu. The app then writes the launch options. "
                     "The other steps wait for this."
                 ),
             )
@@ -213,7 +225,7 @@ class SteamSteps(Adw.Bin):
         rows.append(self._build_organizer(setup))
 
         if setup.entry:
-            rows.append(self._build_look(setup.entry))
+            rows += [self._build_launch(setup, setup.entry), self._build_look(setup.entry)]
 
         return rows
 
@@ -284,16 +296,17 @@ class SteamSteps(Adw.Bin):
             "Steam chooses Proton itself. For another version, open the properties of the entry in Steam, "
             "then Compatibility."
         )
-        row = self._step("Start Mod Organizer 2 one time", f"{first}\n{proton}")
+        blocked = self._needs_window(setup)
+        row = self._step("Start Mod Organizer 2 one time", blocked or f"{first}\n{proton}")
 
-        if setup.entry:
+        if setup.entry and not blocked:
             row.add_suffix(self._start_button(setup))
 
         return row
 
     def _build_components(self, setup: Setup) -> list[Adw.ActionRow]:
         translate, work = self._translate, self._work
-        runs = bool(work.step) and work.step not in ("add", "look")
+        runs = bool(work.step) and work.step not in ("add", "look", "launch")
 
         if setup.missing or runs:
             lines = [", ".join(setup.missing)] if setup.missing else []
@@ -341,6 +354,7 @@ class SteamSteps(Adw.Bin):
     def _build_organizer(self, setup: Setup) -> Adw.ActionRow:
         translate = self._translate
         folder = windows_path(self._install.anomaly)
+        blocked = self._needs_window(setup)
 
         if setup.organizer is Organizer.READY:
             return self._step("Mod Organizer 2 uses the right folder", folder, done=True)
@@ -363,15 +377,48 @@ class SteamSteps(Adw.Bin):
 
         row.add_suffix(self._copy_button(folder))
 
-        if setup.has_prefix and not setup.missing:
+        if blocked:
+            row.set_subtitle(f"{row.get_subtitle()}\n{blocked}")
+        elif setup.has_prefix and not setup.missing:
             row.add_suffix(self._start_button(setup))
+
+        return row
+
+    def _needs_window(self, setup: Setup) -> str:
+        """Return the reason why a step cannot start the window of Mod Organizer, or nothing."""
+        if setup.entry is None or not Launch(setup.entry.options).starts_game:
+            return ""
+
+        return self._translate(
+            "Turn off the direct start in the launch options first. This step needs the window of Mod Organizer 2."
+        )
+
+    def _build_launch(self, setup: Setup, entry: Entry) -> Adw.ActionRow:
+        translate, launch = self._translate, Launch(entry.options)
+
+        if (backup := self._work.backup) and self._work.changed_options:
+            text = translate("Start Steam again to see the change. The old files are in {}").format(backup)
+            row = self._step("The launch options are set", text, done=True)
+        else:
+            text = translate(
+                "Steam starts the game directly." if launch.starts_game else "Steam opens Mod Organizer 2."
+            )
+
+            if launch.has_gamescope:
+                text = f"{text} {translate('The game opens in gamescope.')}"
+
+            row = _plain_row(translate("Launch options"), text)
+            row.add_prefix(Gtk.Image(icon_name="media-playback-start-symbolic"))
+
+        action = partial(self._on_launch, setup, entry)
+        row.add_suffix(self._button("Set…", action, enabled=not self._work.step))
 
         return row
 
     def _build_look(self, entry: Entry) -> Adw.ActionRow:
         translate = self._translate
 
-        if backup := self._work.backup:
+        if (backup := self._work.backup) and not self._work.changed_options:
             text = translate("Start Steam again to see the change. The old files are in {}").format(backup)
             row = self._step("The name and the pictures are set", text, done=True)
         else:
@@ -391,6 +438,17 @@ class SteamSteps(Adw.Bin):
 
         try:
             LookDialog(entry, self._translate, self._on_apply_look).present(self)
+        except SteamError as error:
+            self._error = error
+            self._look()
+
+    def _on_launch(self, setup: Setup, entry: Entry) -> None:
+        self._error = None
+
+        try:
+            LaunchDialog(
+                self._install, setup, entry, screen_size(self), self._translate, self._on_apply_look
+            ).present(self)
         except SteamError as error:
             self._error = error
             self._look()

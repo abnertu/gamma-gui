@@ -571,10 +571,10 @@ class MainWindow(Adw.ApplicationWindow):
         dialog.present(self)
 
     def _on_close(self, _: Gtk.Window) -> bool:
-        if self.steam and self.steam.step == "look":
+        if self.steam and self.steam.step in ("look", "launch"):
             self._ask(
                 self._translate("Do not wait for Steam any more?"),
-                self._translate("The name and the pictures stay as they are. Nothing was written yet."),
+                self._translate("The entry in Steam stays as it is. Nothing was written yet."),
                 self._translate("Stop and close"),
                 self._stop_steam_and_close,
             )

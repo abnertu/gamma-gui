@@ -244,13 +244,14 @@ class SteamWork:
     def __init__(self, install: Install) -> None:
         """Prepare the steps of an install."""
         self.install = install
-        # What runs now: "add", "look", the name of a component, or nothing.
+        # What runs now: "add", "look", "launch", the name of a component, or nothing.
         self.step = ""
         self.report: Report | None = None
         self.loaded: Loaded = None
         self.error: Exception | None = None
-        # The folder with the old files, after a change of the look.
+        # The folder with the old files after a change of the entry, and whether it changed the launch options.
         self.backup: Path | None = None
+        self.changed_options = False
         # Whether Steam did not add the entry in time.
         self.by_hand = False
         self._cancelled = Event()
@@ -314,12 +315,14 @@ class SteamWork:
         self._run("components", action)
 
     def apply_look(self, plan: Plan) -> None:
-        """Wait for the end of Steam, then write the look."""
+        """Wait for the end of Steam, then write the look or the launch options."""
 
         def action() -> None:
-            self.backup = apply(plan, self._cancelled)
+            backup = apply(plan, self._cancelled)
+            self.changed_options = plan.options is not None
+            self.backup = backup
 
-        self._run("look", action)
+        self._run("look" if plan.options is None else "launch", action)
 
     def cancel(self) -> None:
         """Stop the step."""

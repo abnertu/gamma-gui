@@ -92,6 +92,11 @@ def did_run(install: Install) -> bool:
     return "\n[customExecutables]" in _read(install)
 
 
+def read_programs(install: Install) -> list[str]:
+    """Return the names of the game's own programs that Mod Organizer can start."""
+    return re.findall(r"^\d+\\title=(Anomaly \(DX[\w-]+\))\s*$", _read(install), re.MULTILINE)
+
+
 def first_settings(install: Install, profile: str) -> bytes | None:
     """Return the settings that spare the user the questions of the first start.
 

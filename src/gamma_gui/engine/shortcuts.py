@@ -154,8 +154,10 @@ def _change(data: bytes, number: int, changes: dict[bytes, bytes]) -> bytes:
     return result
 
 
-def change_entry(data: bytes, number: int, name: str | None, icon: Path | None) -> bytes:
-    """Return the file with a new name or icon of one entry. Each other byte stays."""
+def change_entry(
+    data: bytes, number: int, name: str | None = None, icon: Path | None = None, options: str | None = None
+) -> bytes:
+    """Return the file with a new name, icon or launch options of one entry. Each other byte stays."""
     changes = {}
 
     if name is not None:
@@ -163,6 +165,9 @@ def change_entry(data: bytes, number: int, name: str | None, icon: Path | None) 
 
     if icon is not None:
         changes[b"icon"] = os.fsencode(icon)
+
+    if options is not None:
+        changes[b"launchoptions"] = os.fsencode(options)
 
     try:
         own = [entry for entry in _entries(data) if number_of(entry) == number]

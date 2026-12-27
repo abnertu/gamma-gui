@@ -100,6 +100,15 @@ The steps need `protontricks`, `winetricks` and a running Steam. They come from 
 
 The file holds the settings, the key bindings, your presets and your ReShade files. It does not hold saved games. The settings of the screen, the graphics card and the sound device stay as they are, unless you turn on their switch.
 
+### Start the game directly
+
+`Launch options` in the steps of Steam sets how Steam starts the entry. Both switches are off at first:
+
+- `Start the game directly` skips the window of Mod Organizer 2. Mod Organizer 2 still runs and gives the mods to the game. Turn the switch off again to manage the mods.
+- `Open the game in gamescope` puts the game into [gamescope](https://github.com/ValveSoftware/gamescope), which you install yourself. Use the same size in the video settings of the game. The option `-m 1` keeps the small windows of the start sharp. Remove it from the text if gamescope has to enlarge a game with a lower resolution.
+
+You can also edit the full text. The app writes it only after you exit Steam, and keeps the old file as for the pictures.
+
 ## Use the command line
 
 `just install` puts `gamma-gui` in `~/.local/bin`. The commands use the folders that you chose in the window:
@@ -113,6 +122,7 @@ gamma-gui update --check
 gamma-gui verify
 gamma-gui steam status
 gamma-gui steam look --defaults
+gamma-gui steam launch --direct --gamescope 1920x1080
 ```
 
 Read [the commands](docs/reference/commands.md) for all of them.

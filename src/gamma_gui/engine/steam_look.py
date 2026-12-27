@@ -1,4 +1,4 @@
-"""The name, the icon and the pictures of the entry in Steam.
+"""The name, the icon, the pictures and the launch options of the entry in Steam.
 
 Steam keeps its library in memory and writes the file itself, so the app writes only while Steam is closed.
 """
@@ -41,6 +41,7 @@ PICTURES = {"cover": "p", "banner": "", "background": "_hero", "logo": "_logo"}
 _FORMATS = (".png", ".jpg", ".jpeg", ".webp")
 _MAXIMUM_SIZE = 20 * 1024 * 1024
 _MAXIMUM_NAME = 200
+_MAXIMUM_OPTIONS = 2000
 _NEWEST_BACKUPS = 5
 _POLL = 0.5
 PROCESSES = Path("/proc")
@@ -80,11 +81,14 @@ class Plan:
     pictures: dict[str, bytes]
     # Whether the user wants another name, but the entry cannot have one.
     keeps_name: bool = False
+    # The new launch options, and the ones that the user saw.
+    options: str | None = None
+    old_options: str = ""
 
     @property
     def is_empty(self) -> bool:
         """Whether nothing changes."""
-        return self.name is None and self.icon is None and not self.pictures
+        return self.name is None and self.icon is None and self.options is None and not self.pictures
 
 
 def hide_account(text: str) -> str:
@@ -243,6 +247,51 @@ def prepare(entry: Entry, look: Look) -> Plan:
     return with_name(Plan(entry, None, icon, pictures), look.name)
 
 
+def _read_options(entry: Entry) -> str:
+    """Return the present launch options from the file."""
+    own = [
+        shortcut
+        for file, shortcut in read_shortcuts(entry.root)
+        if file == entry.file and number_of(shortcut) == entry.number
+    ]
+    require_one(len(own))
+    options = own[0].get("launchoptions")
+
+    if not isinstance(options, str):
+        raise SteamError(
+            "Steam has no field for the launch options of this entry yet. Set any launch option in its "
+            "properties in Steam one time"
+        )
+
+    return options
+
+
+def prepare_options(entry: Entry, text: str) -> Plan:
+    """Check new launch options. ``entry`` holds the ones that the user saw."""
+    # Without this, two accounts with the same entry give another reason.
+    _grid(entry)
+    text = text.strip()
+
+    if len(text) > _MAXIMUM_OPTIONS or any(unicodedata.category(sign) in _BAD_SIGNS for sign in text):
+        raise SteamError("the launch options must be one line with up to {} characters", _MAXIMUM_OPTIONS)
+
+    _require_options(entry, entry.options)
+
+    return Plan(
+        entry,
+        None,
+        None,
+        {},
+        options=None if text == entry.options.strip() else text,
+        old_options=entry.options,
+    )
+
+
+def _require_options(entry: Entry, seen: str) -> None:
+    if _read_options(entry) != seen:
+        raise SteamError("the launch options changed in Steam in the meantime. Look at them again")
+
+
 def _require_closed() -> None:
     if is_steam_open():
         raise SteamOpenError("exit Steam first")
@@ -288,7 +337,11 @@ class _Writer:
         # Steam writes the file at its end, so only now it has its last content.
         before = self._file.read_bytes()
         icon = None if self._plan.icon is None else _icon_path(self._plan.icon)
-        after = change_entry(before, self._plan.entry.number, self._plan.name, icon)
+
+        if self._plan.options is not None:
+            _require_options(self._plan.entry, self._plan.old_options)
+
+        after = change_entry(before, self._plan.entry.number, self._plan.name, icon, self._plan.options)
 
         try:
             self._save(before)

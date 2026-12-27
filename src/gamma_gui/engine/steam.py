@@ -39,6 +39,8 @@ class Entry:
     last_played: int = 0
     # The library with the entry. It is not there if two accounts have the entry and none is the last one used.
     file: Path | None = field(default=None, repr=False)
+    # A text of the user, which can hold private values.
+    options: str = field(default="", repr=False)
 
     @property
     def prefix(self) -> Path:
@@ -123,7 +125,14 @@ def find_entries(root: Path, install: Install) -> list[Entry]:
         if not _is_program(str(shortcut.get("exe", "")), program):
             continue
 
-        entry = Entry(root, number_of(shortcut), integer(shortcut.get("lastplaytime")), file)
+        options = shortcut.get("launchoptions")
+        entry = Entry(
+            root,
+            number_of(shortcut),
+            integer(shortcut.get("lastplaytime")),
+            file,
+            options if isinstance(options, str) else "",
+        )
         other = found.get(entry.number)
 
         # Two accounts can have the same number. The app changes only the library that is in use.
@@ -177,10 +186,14 @@ def steam_runs(proc: Path = Path("/proc")) -> bool:
     return number.isdecimal() and _text(proc / number / "comm").startswith("steam")
 
 
+class SteamClosedError(SteamError):
+    """An action needs Steam, and Steam does not run."""
+
+
 def _open(address: str) -> None:
     if not steam_runs():
         # Without this, the command starts the whole program below the app, and the request can get lost.
-        raise SteamError("start Steam first")
+        raise SteamClosedError("start Steam first")
 
     try:
         subprocess.Popen(

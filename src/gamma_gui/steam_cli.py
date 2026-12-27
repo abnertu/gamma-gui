@@ -1,6 +1,7 @@
 """The command ``steam``."""
 
 import argparse
+import re
 import signal
 import sys
 from collections.abc import Callable, Iterator
@@ -10,10 +11,20 @@ from threading import Event
 from gamma_gui.core.install import Install
 from gamma_gui.core.ltx import printable, printable_lines
 from gamma_gui.engine.components import Installer, Loaded
+from gamma_gui.engine.launch import Launch, Size, choose_program, require_gamescope
 from gamma_gui.engine.organizer import Organizer, windows_path
 from gamma_gui.engine.shortcuts import SteamError
 from gamma_gui.engine.steam import OPTIONAL, Adding, Setup, look
-from gamma_gui.engine.steam_look import PICTURES, Look, apply, default_look, prepare, read_present
+from gamma_gui.engine.steam_look import (
+    PICTURES,
+    Look,
+    Plan,
+    apply,
+    default_look,
+    prepare,
+    prepare_options,
+    read_present,
+)
 from gamma_gui.engine.web import CancelledError
 from gamma_gui.update_cli import agreed
 
@@ -185,6 +196,11 @@ def _change_look(setup: Setup, arguments: argparse.Namespace) -> int:
         is_new = part not in present.pictures and not (part == "icon" and present.icon)
         print(f"{part}: {'new' if is_new else 'replaced'}")
 
+    return _write(plan, arguments)
+
+
+def _write(plan: Plan, arguments: argparse.Namespace) -> int:
+    """Ask, wait for the end of Steam, and write."""
     if not arguments.yes and not agreed("Change this in Steam now?"):
         return 1
 
@@ -204,6 +220,59 @@ def _change_look(setup: Setup, arguments: argparse.Namespace) -> int:
     return 0
 
 
+def parse_size(text: str) -> Size:
+    """Read a size such as ``1920x1080``."""
+    found = re.fullmatch(r"([1-9][0-9]{2,4})x([1-9][0-9]{2,4})", text)
+
+    if found is None:
+        raise argparse.ArgumentTypeError("write the size as 1920x1080")
+
+    return int(found[1]), int(found[2])
+
+
+def _change_launch(install: Install, setup: Setup, arguments: argparse.Namespace) -> int:
+    if setup.entry is None:
+        raise SteamError("Mod Organizer 2 is not in the library of Steam any more")
+
+    old = setup.entry.options
+    launch = Launch(old)
+    has_switch = arguments.direct is not None or arguments.gamescope
+    has_switch = has_switch or arguments.no_direct or arguments.no_gamescope
+
+    if arguments.text is not None:
+        if has_switch:
+            raise ValueError("use --text without the other options")
+
+        launch = Launch(arguments.text)
+    elif not has_switch:
+        print(f"launch options: {printable(old) or 'none'}")
+
+        return 0
+
+    # Without a name, a program that is on already stays.
+    if arguments.direct or (arguments.direct is not None and not launch.program):
+        launch = launch.with_program(choose_program(install, setup, arguments.direct))
+    elif arguments.no_direct:
+        launch = launch.with_program(None)
+
+    if arguments.gamescope:
+        require_gamescope()
+        launch = launch.with_gamescope(arguments.gamescope)
+    elif arguments.no_gamescope:
+        launch = launch.without_gamescope()
+
+    plan = prepare_options(setup.entry, launch.text)
+
+    if plan.options is None:
+        print("nothing changes")
+
+        return 0
+
+    print(f"launch options: {printable(old) or 'none'} -> {printable(plan.options) or 'none'}")
+
+    return _write(plan, arguments)
+
+
 def run(install: Install, arguments: argparse.Namespace) -> int:
     """Show or do the steps of Steam."""
     setup = look(install)
@@ -215,6 +284,8 @@ def run(install: Install, arguments: argparse.Namespace) -> int:
             return _install_components(setup, arguments)
         case "look":
             return _change_look(setup, arguments)
+        case "launch":
+            return _change_launch(install, setup, arguments)
         case _:
             _print_state(install, setup)
 

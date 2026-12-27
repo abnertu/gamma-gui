@@ -151,6 +151,31 @@ def _add_steam(
     )
     looks.add_argument("--yes", action="store_true", help="do not ask")
 
+    launches = steps.add_parser(
+        "launch",
+        parents=[root],
+        help="show or change the launch options in Steam, after a question",
+    )
+    direct = launches.add_mutually_exclusive_group()
+    direct.add_argument(
+        "--direct",
+        nargs="?",
+        const="",
+        metavar="PROGRAM",
+        help="start the game without the window of Mod Organizer 2, by default the best program for the processor",
+    )
+    direct.add_argument("--no-direct", action="store_true", help="open the window of Mod Organizer 2")
+    scope = launches.add_mutually_exclusive_group()
+    scope.add_argument(
+        "--gamescope", type=steam_cli.parse_size, metavar="WIDTHxHEIGHT", help="open the game in gamescope"
+    )
+    scope.add_argument("--no-gamescope", action="store_true", help="open the game without gamescope")
+    launches.add_argument(
+        "--text",
+        help="the full text, without the options above. Write --text=-x for a text that starts with a dash",
+    )
+    launches.add_argument("--yes", action="store_true", help="do not ask")
+
 
 def _add_updates(
     commands: argparse._SubParsersAction[argparse.ArgumentParser], root: argparse.ArgumentParser

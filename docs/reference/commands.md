@@ -343,6 +343,7 @@ positional arguments:
     add         ask the running Steam to add Mod Organizer 2 to its library
     components  install the missing Windows components with protontricks, after a question
     look        show or change the name, the icon and the pictures in Steam, after a question
+    launch      show or change the launch options in Steam, after a question
 
 options:
   -h, --help    show this help message and exit
@@ -398,6 +399,27 @@ options:
   --logo FILE        the title on the background, with transparent parts
   --defaults         use the look of the app for each part that is empty
   --yes              do not ask
+```
+
+## `gamma-gui steam launch`
+
+```text
+usage: gamma-gui steam launch [-h] [--root ROOT] [--direct [PROGRAM] | --no-direct]
+                              [--gamescope WIDTHxHEIGHT | --no-gamescope] [--text TEXT] [--yes]
+
+options:
+  -h, --help            show this help message and exit
+  --root ROOT           folder that holds the folders anomaly and gamma (default: the folders from
+                        the app)
+  --direct [PROGRAM]    start the game without the window of Mod Organizer 2, by default the best
+                        program for the processor
+  --no-direct           open the window of Mod Organizer 2
+  --gamescope WIDTHxHEIGHT
+                        open the game in gamescope
+  --no-gamescope        open the game without gamescope
+  --text TEXT           the full text, without the options above. Write --text=-x for a text that
+                        starts with a dash
+  --yes                 do not ask
 ```
 
 ## `gamma-gui backups`
