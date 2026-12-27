@@ -57,7 +57,7 @@ class Application(Adw.Application):
         old = self.get_active_window()
         # The new window takes over the unsaved changes, so the old one must not ask about them.
         # It also goes on to show a running update.
-        state = (old.catalog, old.work) if isinstance(old, MainWindow) else (None, None)
+        state = (old.catalog, old.work, old.steam) if isinstance(old, MainWindow) else (None, None, None)
         MainWindow(self, self._config, *state).present()
 
         if old:

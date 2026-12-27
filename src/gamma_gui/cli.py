@@ -7,7 +7,7 @@ from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 
-from gamma_gui import update_cli
+from gamma_gui import steam_cli, update_cli
 from gamma_gui.config import Config
 from gamma_gui.core.catalog import Catalog, GameOnlyError
 from gamma_gui.core.errors import AppError
@@ -97,11 +97,30 @@ def build_parser() -> argparse.ArgumentParser:
     load.add_argument(
         "--no-reshade", action="store_true", help="do not add ReShade files to the game or select a preset"
     )
+    _add_steam(commands, root)
     commands.add_parser("backups", parents=[root], help="list the backups, oldest first")
     restore = commands.add_parser("restore", parents=[root], help="put both settings files back")
     restore.add_argument("backup", help="name of a backup")
 
     return parser
+
+
+def _add_steam(
+    commands: argparse._SubParsersAction[argparse.ArgumentParser], root: argparse.ArgumentParser
+) -> None:
+    steam = commands.add_parser("steam", help="set up Mod Organizer 2 in Steam")
+    steps = steam.add_subparsers(dest="action", metavar="ACTION", required=True)
+    steps.add_parser("status", parents=[root], help="show which steps are done, without a change")
+    steps.add_parser(
+        "add", parents=[root], help="ask the running Steam to add Mod Organizer 2 to its library"
+    )
+    parts = steps.add_parser(
+        "components",
+        parents=[root],
+        help="install the missing Windows components with protontricks, after a question",
+    )
+    parts.add_argument("--yes", action="store_true", help="do not ask")
+    parts.add_argument("--optional", action="store_true", help="try cmd too, which the game can work without")
 
 
 def _add_updates(
@@ -418,6 +437,9 @@ def _run(arguments: argparse.Namespace) -> int:
 
     if arguments.command == "update":
         return update_cli.update(_install(arguments.root), arguments)
+
+    if arguments.command == "steam":
+        return steam_cli.run(_install(arguments.root), arguments)
 
     _run_other(arguments)
 

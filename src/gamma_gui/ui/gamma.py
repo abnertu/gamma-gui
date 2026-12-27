@@ -12,14 +12,15 @@ from gamma_gui.core.ltx import printable
 from gamma_gui.engine.apply import LostFilesError, Result
 from gamma_gui.engine.changes import Plan
 from gamma_gui.engine.check import Check, Problem
+from gamma_gui.engine.components import SteamWork
 from gamma_gui.engine.moddb import ModDBStoppedError, TooManyRequestsError, clock_time
 from gamma_gui.engine.space import by_disk
 from gamma_gui.engine.verify import REVISION
 from gamma_gui.engine.web import GoneError, RefusedError
 from gamma_gui.engine.work import Phase, Work
 from gamma_gui.i18n import Translator
+from gamma_gui.ui.steam import SteamSteps
 
-GUIDE = "https://gist.github.com/v1ld/e9069af307bd90495e0b345f3a260725"
 _POLL_MILLISECONDS = 200
 _STEPS = {
     "compare": "Comparing the installed files",
@@ -59,14 +60,19 @@ class GammaPage(Adw.Bin):
     def __init__(
         self,
         work: Work,
+        steam: SteamWork,
         translate: Translator,
         *,
         before_write: Callable[[Callable[[], None]], None],
         started: Callable[[], None],
-        reload: Callable[[], None],
+        reload: Callable[[], None] | None,
     ) -> None:
-        """``before_write`` settles unsaved changes, then calls its argument."""
+        """``before_write`` settles unsaved changes, then calls its argument.
+
+        ``reload`` shows the pages of the settings, if the window does not have them yet.
+        """
         super().__init__()
+        self._steam = steam
         self._work = work
         self._translate = translate
         self._before_write = before_write
@@ -93,9 +99,12 @@ class GammaPage(Adw.Bin):
         match self._work.phase:
             case Phase.WORKING:
                 box.append(self._build_working())
+                self._add_steam(box)
             case Phase.UNFINISHED:
                 box.append(self._build_unfinished())
+                self._add_steam(box)
             case Phase.FOUND if self._work.plan and self._work.check:
+                self._add_steam(box)
                 self._add_found(box, self._work.check, self._work.plan)
             case Phase.DONE if self._work.result:
                 box.append(self._build_result(self._work.result))
@@ -131,11 +140,28 @@ class GammaPage(Adw.Bin):
 
     # The states.
 
+    def _add_steam(self, box: Gtk.Box) -> None:
+        work = self._work
+        is_busy = work.phase in (Phase.WORKING, Phase.UNFINISHED)
+
+        # A new install has no complete Mod Organizer before its end.
+        if (work.is_new and is_busy) or not (work.install.gamma / "ModOrganizer.exe").is_file():
+            return
+
+        box.append(
+            SteamSteps(
+                self._steam,
+                self._translate,
+                can_start=lambda: not work.writes and work.phase is not Phase.UNFINISHED,
+                # During an update, the window shows only this page.
+                reload=None if is_busy else self._reload,
+            )
+        )
+
     def _add_rest(self, box: Gtk.Box) -> None:
         translate, install = self._translate, self._work.install
 
-        if needs_first_start(install):
-            box.append(self._build_next_steps())
+        self._add_steam(box)
 
         try:
             version = (install.gamma / REVISION).read_text("utf-8", "replace").strip()[:8]
@@ -153,24 +179,6 @@ class GammaPage(Adw.Bin):
         row.add_suffix(self._button("Check for updates", self._on_look, "suggested-action"))
         group.add(row)
         box.append(group)
-
-    def _build_next_steps(self) -> Gtk.Widget:
-        translate = self._translate
-        group = Adw.PreferencesGroup(title=translate("Next steps"))
-        guide = self._row(
-            translate("Add ModOrganizer.exe to Steam and set up Proton"),
-            translate("The guide of v1ld explains each step for Linux."),
-        )
-        guide.add_suffix(self._button("Open the guide", lambda: _open_page(self, GUIDE)))
-        group.add(guide)
-        again = self._row(
-            translate("Start Mod Organizer 2 one time"),
-            translate("After that, the app can show the settings of the game."),
-        )
-        again.add_suffix(self._button("Try again", self._reload))
-        group.add(again)
-
-        return group
 
     def _build_unfinished(self) -> Gtk.Widget:
         translate = self._translate

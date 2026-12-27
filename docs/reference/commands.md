@@ -24,6 +24,7 @@ positional arguments:
     install   install Anomaly, Mod Organizer 2 and GAMMA into empty folders, after a question
     export    write all settings to one ZIP file
     import    read all settings from an export
+    steam     set up Mod Organizer 2 in Steam
     backups   list the backups, oldest first
     restore   put both settings files back
 
@@ -324,6 +325,53 @@ options:
   --preview     only list each change
   --devices     also import the settings of the screen, graphics and sound devices
   --no-reshade  do not add ReShade files to the game or select a preset
+```
+
+## `gamma-gui steam`
+
+```text
+usage: gamma-gui steam [-h] ACTION ...
+
+positional arguments:
+  ACTION
+    status      show which steps are done, without a change
+    add         ask the running Steam to add Mod Organizer 2 to its library
+    components  install the missing Windows components with protontricks, after a question
+
+options:
+  -h, --help    show this help message and exit
+```
+
+## `gamma-gui steam status`
+
+```text
+usage: gamma-gui steam status [-h] [--root ROOT]
+
+options:
+  -h, --help   show this help message and exit
+  --root ROOT  folder that holds the folders anomaly and gamma (default: the folders from the app)
+```
+
+## `gamma-gui steam add`
+
+```text
+usage: gamma-gui steam add [-h] [--root ROOT]
+
+options:
+  -h, --help   show this help message and exit
+  --root ROOT  folder that holds the folders anomaly and gamma (default: the folders from the app)
+```
+
+## `gamma-gui steam components`
+
+```text
+usage: gamma-gui steam components [-h] [--root ROOT] [--yes] [--optional]
+
+options:
+  -h, --help   show this help message and exit
+  --root ROOT  folder that holds the folders anomaly and gamma (default: the folders from the app)
+  --yes        do not ask
+  --optional   try cmd too, which the game can work without
 ```
 
 ## `gamma-gui backups`

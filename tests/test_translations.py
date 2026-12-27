@@ -33,6 +33,8 @@ CALLS |= {
     "NotReadyError": 0,
     "UnknownVersionError": 0,
     "GoneError": 0,
+    "SteamError": 0,
+    "_step": 0,
     "CancelledError": 0,
     "ModDBStoppedError": 0,
     "BrowserOnlyError": 0,

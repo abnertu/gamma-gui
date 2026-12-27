@@ -86,8 +86,9 @@ ModDB can refuse a page to the app. The app does not pass a bot check. After too
 1. Select `Install GAMMA into new folders…` on the page that asks for the folders.
 2. Choose two empty folders and a folder for the downloads. The install needs about 180 GB.
 3. Select `Install`.
-4. Add `ModOrganizer.exe` to Steam, as the [guide of v1ld](https://gist.github.com/v1ld/e9069af307bd90495e0b345f3a260725) describes.
-5. Start Mod Organizer 2 one time, then select `Try again`.
+4. Follow the steps on the page. They add Mod Organizer 2 to Steam, install the Windows components, and show what to choose at the first start.
+
+The steps need `protontricks`, `winetricks` and a running Steam. They come from the [guide of v1ld](https://gist.github.com/v1ld/e9069af307bd90495e0b345f3a260725). The app does not support Steam as a Flatpak. It changes no file of Steam: Steam adds the entry itself. When all steps are done, the page shows them as one closed row.
 
 ### Move to another computer
 
@@ -108,6 +109,7 @@ gamma-gui set user:r__framelimit 100
 gamma-gui preset show "SSS High"
 gamma-gui update --check
 gamma-gui verify
+gamma-gui steam status
 ```
 
 Read [the commands](docs/reference/commands.md) for all of them.

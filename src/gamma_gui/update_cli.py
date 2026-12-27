@@ -21,7 +21,6 @@ from gamma_gui.engine.space import by_disk, require_space
 from gamma_gui.engine.verify import Comparer, open_cache
 from gamma_gui.engine.web import CancelledError, Client
 
-GUIDE = "https://gist.github.com/v1ld/e9069af307bd90495e0b345f3a260725"
 _STEPS = {
     "compare": "compared files",
     "repos": "repositories",
@@ -60,7 +59,7 @@ def _stop_on_interrupt(client: Client) -> Iterator[None]:
         signal.signal(signal.SIGINT, before)
 
 
-def _agreed(question: str) -> bool:
+def agreed(question: str) -> bool:
     try:
         return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
     except EOFError, KeyboardInterrupt:
@@ -243,7 +242,7 @@ def update(install: Install, arguments: argparse.Namespace) -> int:
         _print_blocked(check, arguments.skip)
         return 0
 
-    if not arguments.yes and not _agreed("Update now?"):
+    if not arguments.yes and not agreed("Update now?"):
         return 1
 
     if not _get_files(check, client, arguments):
@@ -281,7 +280,7 @@ def install(target: Install, arguments: argparse.Namespace) -> int:
 
     require_space(check.needs())
 
-    if not arguments.yes and not _agreed("Install now?"):
+    if not arguments.yes and not agreed("Install now?"):
         return 1
 
     with _stop_on_interrupt(client):
@@ -306,4 +305,4 @@ def _finish_install(target: Install) -> None:
         config.anomaly, config.gamma = str(target.anomaly.resolve()), str(target.gamma.resolve())
         config.save()
 
-    print(f"next: add ModOrganizer.exe to Steam and start it one time. See {GUIDE}")
+    print("next: gamma-gui steam status")

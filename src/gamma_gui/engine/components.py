@@ -1,0 +1,252 @@
+"""Install the Windows components into the prefix of Steam with protontricks, in the background."""
+
+import contextlib
+import os
+import re
+import shutil
+import signal
+import subprocess
+import tempfile
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from threading import Event, Thread
+from typing import IO
+
+from gamma_gui.core.guard import running_programs
+from gamma_gui.core.install import Install
+from gamma_gui.core.ltx import printable
+from gamma_gui.engine.steam import COMPONENTS, OPTIONAL, Adding, Entry, SteamError, look
+
+_LINES = 8
+_POLL = 0.1
+
+
+@dataclass
+class Report:
+    """What one run did."""
+
+    # The last lines of the output of each component that failed.
+    failed: dict[str, str] = field(default_factory=dict)
+    stopped: bool = False
+    # Why the run ended early, such as a start of the game. The components before it keep their result.
+    error: SteamError | None = None
+
+
+def _last_lines(file: IO[bytes]) -> str:
+    file.seek(0)
+    lines = [printable(line.strip()) for line in file.read().decode("utf-8", "replace").splitlines()]
+    # The runtime of Steam prints a note about its container before each command.
+    lines = [line for line in lines if line and not line.startswith("pressure-vessel-wrap")]
+
+    # The number of the account is private.
+    return re.sub(r"userdata/\d+", "userdata/…", "\n".join(lines[-_LINES:]))
+
+
+class Installer:
+    """Run protontricks for one component after the other."""
+
+    def __init__(self, entry: Entry, *, patience: float = 10.0) -> None:
+        """``patience`` is the time that a stopped tool gets to clean up."""
+        self._entry = entry
+        self._patience = patience
+        self.cancelled = Event()
+
+    def run(self, show: Callable[[str], None] = lambda _name: None, *, optional: bool = False) -> Report:
+        """Install the missing components. ``optional`` asks for the optional one, also alone."""
+        present = self._entry.components
+        names = [name for name in COMPONENTS if name not in present]
+
+        if (names or optional) and OPTIONAL not in present:
+            names.append(OPTIONAL)
+
+        report = Report()
+
+        if not names:
+            return report
+
+        if shutil.which("protontricks") is None:
+            raise SteamError("the program {} is missing", "protontricks")
+
+        self._require_closed()
+
+        with tempfile.TemporaryFile() as output:
+            # This does nothing in the prefix, so a failure concerns each component.
+            if self._call(output, "-c", "true", str(self._entry.number)) and not self.cancelled.is_set():
+                raise SteamError("protontricks cannot use the entry of Steam: {}", _last_lines(output))
+
+        for name in names:
+            if self.cancelled.is_set():
+                break
+
+            try:
+                self._require_closed()
+            except SteamError as error:
+                report.error = error
+                break
+
+            show(name)
+
+            with tempfile.TemporaryFile() as output:
+                # The file of vcrun2022 changes under its address, so only here a changed hash is fine.
+                # Without -q, winetricks asks about a changed hash, gets no answer and stops.
+                quiet = ["-q"] if name == "vcrun2022" else []
+                self._call(output, str(self._entry.number), *quiet, name)
+
+                if name not in self._entry.components and not self.cancelled.is_set():
+                    report.failed[name] = _last_lines(output)
+
+        report.stopped = self.cancelled.is_set()
+
+        return report
+
+    def _require_closed(self) -> None:
+        programs = running_programs()
+
+        if programs.game or programs.organizer:
+            raise SteamError("close the game and Mod Organizer 2 first")
+
+    def _start(self, output: IO[bytes] | int, *arguments: str) -> subprocess.Popen[bytes]:
+        return subprocess.Popen(
+            # A program that a script starts can ignore SIGINT, and its children would too.
+            ["env", "--default-signal=INT", "protontricks", *arguments],
+            env={**os.environ, "STEAM_DIR": str(self._entry.root)},
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+
+    def _call(self, output: IO[bytes], *arguments: str) -> int:
+        tool = self._start(output, *arguments)
+
+        while True:
+            try:
+                return tool.wait(_POLL)
+            except subprocess.TimeoutExpired:
+                if self.cancelled.is_set():
+                    self._stop(tool)
+
+    def _stop(self, tool: subprocess.Popen[bytes]) -> None:
+        os.killpg(tool.pid, signal.SIGINT)
+
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            tool.wait(self._patience)
+
+        self._wait_for_end()
+
+        # A part of the group can stay after its first program.
+        self._kill(tool)
+        programs = running_programs()
+
+        if self._is_used() and not (programs.game or programs.organizer):
+            tool = self._start(
+                subprocess.DEVNULL,
+                "--no-background-wineserver",
+                "-c",
+                "wineserver -k",
+                str(self._entry.number),
+            )
+
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                tool.wait(self._patience * 3)
+
+            self._kill(tool)
+
+    def _kill(self, tool: subprocess.Popen[bytes]) -> None:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(tool.pid, signal.SIGKILL)
+
+        tool.wait()
+
+    def _wait_for_end(self) -> None:
+        end = time.monotonic() + self._patience
+
+        while self._is_used() and time.monotonic() < end:
+            time.sleep(_POLL)
+
+    def _is_used(self) -> bool:
+        """Whether a process still has this prefix."""
+        mark = os.fsencode(self._entry.prefix)
+
+        for file in Path("/proc").glob("[0-9]*/environ"):
+            try:
+                if mark in file.read_bytes():
+                    return True
+            except OSError:
+                # The process ended, or belongs to another user.
+                continue
+
+        return False
+
+
+class SteamWork:
+    """One step for Steam in the background. A window can look at its state at any time."""
+
+    def __init__(self, install: Install) -> None:
+        """Prepare the steps of an install."""
+        self.install = install
+        # What runs now: "add", the name of a component, or nothing.
+        self.step = ""
+        self.report: Report | None = None
+        self.error: Exception | None = None
+        # Whether Steam did not add the entry in time.
+        self.by_hand = False
+        self._cancelled = Event()
+
+    def _run(self, step: str, action: Callable[[], None]) -> None:
+        if self.step:
+            return
+
+        self.step, self.report, self.error = step, None, None
+        self._cancelled = Event()
+
+        def work() -> None:
+            try:
+                action()
+            except Exception as error:
+                # Any failure must reach the window.
+                self.error = error
+
+            self.step = ""
+
+        Thread(target=work, daemon=True).start()
+
+    def add(self) -> None:
+        """Ask Steam for the entry."""
+
+        def action() -> None:
+            setup = look(self.install)
+
+            if setup.root is None:
+                raise SteamError("Steam is not installed")
+
+            self.by_hand = False
+            adding = Adding(self.install, setup.root, stopped=self._cancelled.is_set)
+            self.by_hand = adding.run() is None and not self._cancelled.is_set()
+
+        self._run("add", action)
+
+    def install_components(self, *, optional: bool = False) -> None:
+        """Install the missing components."""
+
+        def show(name: str) -> None:
+            self.step = name
+
+        def action() -> None:
+            setup = look(self.install)
+
+            if setup.entry is None or not setup.has_prefix:
+                raise SteamError("start Mod Organizer 2 in Steam one time first")
+
+            installer = Installer(setup.entry)
+            installer.cancelled = self._cancelled
+            self.report = installer.run(show, optional=optional)
+            self.error = self.report.error
+
+        self._run("components", action)
+
+    def cancel(self) -> None:
+        """Stop the step."""
+        self._cancelled.set()

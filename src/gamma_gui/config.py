@@ -34,7 +34,12 @@ class Config:
         default="",
         metadata={"help": "Folder of GAMMA with `ModOrganizer.exe`. If it is empty, the window asks for it."},
     )
-
+    steam: str = field(
+        default="",
+        metadata={
+            "help": "Folder of Steam, which holds `steamapps`. If it is empty, the app looks in the usual places."
+        },
+    )
     moddb_downloads: str = field(
         default=DOWNLOADS[0],
         metadata={

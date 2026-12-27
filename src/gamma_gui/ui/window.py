@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from datetime import date
+from functools import partial
 from pathlib import Path
 from threading import Thread
 
@@ -16,6 +17,7 @@ from gamma_gui.core.install import Install
 from gamma_gui.core.save import ChangedOnDiskError
 from gamma_gui.core.settings import Settings
 from gamma_gui.core.transfer import Import, ImportPlan, export_settings
+from gamma_gui.engine.components import SteamWork
 from gamma_gui.engine.install import new_cache
 from gamma_gui.engine.verify import open_cache
 from gamma_gui.engine.web import Client
@@ -40,6 +42,7 @@ class MainWindow(Adw.ApplicationWindow):
         config: Config,
         catalog: Catalog | None = None,
         work: Work | None = None,
+        steam: SteamWork | None = None,
     ) -> None:
         super().__init__(application=application, title="GAMMA GUI", default_width=1180, default_height=780)
         self._config = config
@@ -52,6 +55,8 @@ class MainWindow(Adw.ApplicationWindow):
         self._gamma_page: GammaPage | None = None
         # The update of the present install.
         self.work = work
+        # The setup of Steam for the present install.
+        self.steam = steam
 
         if work:
             work.changed = self._announce_work
@@ -203,12 +208,20 @@ class MainWindow(Adw.ApplicationWindow):
         if self._gamma_page:
             self._stack.remove(self._gamma_page)
 
+        if self.steam is None or self.steam.install != self.work.install:
+            if self.steam:
+                # No page shows the run of the other install any more, so nobody could cancel it.
+                self.steam.cancel()
+
+            self.steam = SteamWork(self.work.install)
+
         self._gamma_page = GammaPage(
             self.work,
+            self.steam,
             self._translate,
             before_write=self._settle_changes,
             started=self._remember_folders,
-            reload=lambda: self._load(self.work.install) if self.work else None,
+            reload=None if self.catalog else partial(self._load, self.work.install),
         )
         self._stack.add_titled_with_icon(
             self._gamma_page, "gamma", "GAMMA", "software-update-available-symbolic"
@@ -254,6 +267,11 @@ class MainWindow(Adw.ApplicationWindow):
         if self.work and self.work.phase is Phase.WORKING:
             self._tell(
                 self._translate("An update runs"), self._translate("Cancel it first, or wait for its end.")
+            )
+        elif self.steam and self.steam.step:
+            self._tell(
+                self._translate("The setup of Steam runs"),
+                self._translate("Cancel it first, or wait for its end."),
             )
         elif self.work:
             install = self.work.install
@@ -542,6 +560,16 @@ class MainWindow(Adw.ApplicationWindow):
         dialog.present(self)
 
     def _on_close(self, _: Gtk.Window) -> bool:
+        if self.steam and self.steam.step:
+            self._ask(
+                self._translate("Stop the setup of Steam?"),
+                self._translate("The window closes when the running tool ended. You can go on later."),
+                self._translate("Stop and close"),
+                self._stop_steam_and_close,
+            )
+
+            return True
+
         if self.work and self.work.phase is Phase.WORKING:
             self._ask(
                 self._translate("Stop the update?"),
@@ -556,6 +584,21 @@ class MainWindow(Adw.ApplicationWindow):
         self._settle_changes(self.destroy)
 
         return True
+
+    def _stop_steam_and_close(self) -> None:
+        def close() -> bool:
+            if self.steam and self.steam.step:
+                return GLib.SOURCE_CONTINUE
+
+            # An update can run too, and has its own question.
+            self.close()
+
+            return GLib.SOURCE_REMOVE
+
+        if self.steam:
+            self.steam.cancel()
+
+        GLib.timeout_add(100, close)
 
     def _stop_and_close(self) -> None:
         if self.work and self.work.phase is Phase.WORKING:
