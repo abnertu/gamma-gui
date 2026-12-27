@@ -5,6 +5,7 @@ from collections.abc import Callable
 from gi.repository import Adw, GLib, Gtk, Pango
 
 from gamma_gui.core.catalog import Catalog, Option
+from gamma_gui.core.ltx import printable
 from gamma_gui.core.pages import Page, Result, Section, build_sections, search
 from gamma_gui.i18n import Translator
 from gamma_gui.ui.rows import Editor, OptionRow, RawRow, ResultRow
@@ -104,7 +105,9 @@ class SettingsPage(Adw.Bin):
         if section is not self._section:
             # Without this, each change of the list would show a page of the old section.
             self._section = None
-            self._names.splice(0, self._names.get_n_items(), [item.title for item in section.pages])
+            self._names.splice(
+                0, self._names.get_n_items(), [printable(item.title) for item in section.pages]
+            )
             self._section = section
 
         self._pages.set_visible(len(section.pages) > 1)
@@ -173,7 +176,10 @@ class SettingsPage(Adw.Bin):
         if isinstance(entry, Option):
             title, place = entry.label, list(entry.groups)
         else:
-            title, place = entry.name, [self._translate("Raw values"), self._translate(_FILES[entry.area])]
+            title, place = (
+                printable(entry.name),
+                [self._translate("Raw values"), self._translate(_FILES[entry.area])],
+            )
 
         text = " › ".join(place)
 

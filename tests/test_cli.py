@@ -10,6 +10,7 @@ from gamma_gui import cli
 from gamma_gui.core import settings
 from gamma_gui.core.guard import RunningPrograms
 from gamma_gui.core.install import Install
+from gamma_gui.core.presets import Library
 
 
 @pytest.fixture(autouse=True)
@@ -123,3 +124,14 @@ def test_reshade_reinstall(
     assert run(monkeypatch, install, "reshade", "reinstall") == 0
     assert "replaced files: " in capsys.readouterr().out
     assert (folder / "dxgi.dll").read_bytes() == b"MZ"
+
+
+def test_a_preset_replaces_a_value_that_is_no_text(
+    install: Install, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # One letter in UTF-8 has a byte that the encoding of the game does not define.
+    write(install.user_ltx, USER.replace(b"fov 80.", b"fov \xd0\x98"))
+    write(Library().folder / "own.toml", b'name = "Own"\n[user]\nfov = "90"\n')
+    assert run(monkeypatch, install, "preset", "apply", "Own") == 0
+    assert "\\x98 -> 90" in capsys.readouterr().out
+    assert b"fov 90\r\n" in install.user_ltx.read_bytes()

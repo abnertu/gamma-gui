@@ -88,7 +88,9 @@ ModDB can refuse a page to the app. The app does not pass a bot check. After too
 3. Select `Install`.
 4. Follow the steps on the page. They add Mod Organizer 2 to Steam, install the Windows components, and show what to choose at the first start.
 
-The steps need `protontricks`, `winetricks` and a running Steam. They come from the [guide of v1ld](https://gist.github.com/v1ld/e9069af307bd90495e0b345f3a260725). The app does not support Steam as a Flatpak. It changes no file of Steam: Steam adds the entry itself. When all steps are done, the page shows them as one closed row.
+The steps need `protontricks`, `winetricks` and a running Steam. They come from the [guide of v1ld](https://gist.github.com/v1ld/e9069af307bd90495e0b345f3a260725). The app does not support Steam as a Flatpak. Steam adds the entry itself. When all steps are done, the page shows them as one closed row.
+
+`Name and pictures` gives the entry a name, an icon and pictures, from the app or from your files. The app writes them only after you exit Steam, and only for this entry. The old files go to `~/.local/state/gamma-gui/steam/`. To put them back by hand, exit Steam and copy them to the folders that `where.txt` names.
 
 ### Move to another computer
 
@@ -110,6 +112,7 @@ gamma-gui preset show "SSS High"
 gamma-gui update --check
 gamma-gui verify
 gamma-gui steam status
+gamma-gui steam look --defaults
 ```
 
 Read [the commands](docs/reference/commands.md) for all of them.
@@ -137,4 +140,4 @@ The menus of the mods are Lua scripts. The app runs them to read the options, in
 
 ## License
 
-GAMMA GUI has the [GNU General Public License, version 3](LICENSE). The engine for updates follows the rules of [gamma-launcher](https://github.com/Mord3rca/gamma-launcher) by Mord3rca, which has the same license. Some [ReShade files](src/gamma_gui/reshade/README.md) and the [icon](data/README.md) come from other projects.
+GAMMA GUI has the [GNU General Public License, version 3](LICENSE). The engine for updates follows the rules of [gamma-launcher](https://github.com/Mord3rca/gamma-launcher) by Mord3rca, which has the same license. Some [ReShade files](src/gamma_gui/reshade/README.md), the [icon](data/README.md) and the [pictures for Steam](src/gamma_gui/art/README.md) come from other projects.

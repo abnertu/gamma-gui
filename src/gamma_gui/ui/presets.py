@@ -261,7 +261,9 @@ class PresetsPage(Adw.Bin):
 
         for key, reason in plan.skipped.items():
             group.add(
-                Adw.ActionRow(title=key.name, subtitle=self._translate(_SKIPPED[reason]), use_markup=False)
+                Adw.ActionRow(
+                    title=printable(key.name), subtitle=self._translate(_SKIPPED[reason]), use_markup=False
+                )
             )
 
         return group

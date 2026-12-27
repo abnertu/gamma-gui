@@ -6,20 +6,17 @@ The app reads only ``shortcuts.vdf`` and the folder of the prefix. Steam itself 
 import os
 import re
 import shutil
-import struct
 import subprocess
 import time
-import zlib
-from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
-from typing import Any
 from urllib.parse import quote
 
 from gamma_gui.config import Config
-from gamma_gui.core.errors import AppError
 from gamma_gui.core.install import Install
+from gamma_gui.engine.shortcuts import SteamError, integer, number_of, read_shortcuts
 
 # The game needs these Windows components. The list and its order come from the guide of v1ld.
 COMPONENTS = ("d3dcompiler_47", "d3dx10", "d3dx11_43", "d3dx9", "dx8vb", "quartz", "vcrun2022")
@@ -32,10 +29,6 @@ PERMISSION = Path("/tmp/addnonsteamgamefile")
 _ROOTS = (".steam/root", ".steam/steam", ".local/share/Steam", ".steam/debian-installation")
 _PREFIX_FILES = ("version", "config_info", "pfx/user.reg")
 _ESCAPE = re.compile(r"\\(?:x([0-9a-fA-F]+)|(.))")
-
-
-class SteamError(AppError):
-    """Steam or one of its tools cannot do what the user wants."""
 
 
 class Organizer(Enum):
@@ -53,6 +46,8 @@ class Entry:
     root: Path
     number: int
     last_played: int = 0
+    # The library with the entry. It is not there if two accounts have the entry and none is the last one used.
+    file: Path | None = field(default=None, repr=False)
 
     @property
     def prefix(self) -> Path:
@@ -119,44 +114,6 @@ def _text(path: Path) -> str:
         return ""
 
 
-def _parse(data: bytes, start: int = 0) -> tuple[dict[str, Any], int]:
-    """Read one map of the binary format of Valve. Keys come in lowercase, because their case differs."""
-    values: dict[str, Any] = {}
-
-    while (kind := data[start]) != 8:
-        end = data.index(0, start + 1)
-        name = data[start + 1 : end].decode("utf-8", "replace").lower()
-        start = end + 1
-
-        if kind == 0:
-            values[name], start = _parse(data, start)
-        elif kind == 1:
-            end = data.index(0, start)
-            values[name] = os.fsdecode(data[start:end])
-            start = end + 1
-        elif kind in (2, 3):
-            values[name] = struct.unpack_from("<I", data, start)[0]
-            start += 4
-        elif kind == 7:
-            values[name] = struct.unpack_from("<Q", data, start)[0]
-            start += 8
-        else:
-            raise ValueError(f"unknown type {kind}")
-
-    return values, start + 1
-
-
-def _shortcuts(root: Path) -> Iterator[dict[str, Any]]:
-    # One computer can have several accounts, each with a library.
-    for file in sorted(root.glob("userdata/*/config/shortcuts.vdf")):
-        try:
-            entries = _parse(file.read_bytes())[0]["shortcuts"].values()
-        except OSError, ValueError, LookupError, AttributeError, RecursionError, struct.error:
-            continue
-
-        yield from (entry for entry in entries if isinstance(entry, dict))
-
-
 def _is_program(command: str, program: Path) -> bool:
     try:
         return os.path.samefile(command.strip().strip('"'), program)
@@ -164,30 +121,25 @@ def _is_program(command: str, program: Path) -> bool:
         return False
 
 
-def _integer(value: object) -> int:
-    # A broken file can hold a text or a map in this place.
-    return value if isinstance(value, int) else 0
-
-
-def _number(entry: dict[str, Any]) -> int:
-    if number := _integer(entry.get("appid")):
-        return number
-
-    # An old entry has no number. Steam and protontricks calculate it in this way.
-    text = f"{entry.get('exe', '')}{entry.get('appname', '')}"
-
-    return zlib.crc32(os.fsencode(text)) | 0x80000000
-
-
 def find_entries(root: Path, install: Install) -> list[Entry]:
     """Return the entries that start Mod Organizer of this install, the best one first."""
     program = install.gamma / "ModOrganizer.exe"
-    found = {
-        number: Entry(root, number, _integer(shortcut.get("lastplaytime")))
-        for shortcut in _shortcuts(root)
-        if _is_program(str(shortcut.get("exe", "")), program)
-        for number in [_number(shortcut)]
-    }
+    found: dict[int, Entry] = {}
+
+    for file, shortcut in read_shortcuts(root):
+        if not _is_program(str(shortcut.get("exe", "")), program):
+            continue
+
+        entry = Entry(root, number_of(shortcut), integer(shortcut.get("lastplaytime")), file)
+        other = found.get(entry.number)
+
+        # Two accounts can have the same number. The app changes only the library that is in use.
+        if other and other.file != entry.file and other.last_played == entry.last_played:
+            entry = replace(entry, file=None)
+        elif other and other.last_played > entry.last_played:
+            entry = other
+
+        found[entry.number] = entry
 
     return sorted(found.values(), key=lambda entry: (entry.is_ready, entry.last_played), reverse=True)
 
@@ -267,11 +219,11 @@ def look(install: Install) -> Setup:
     )
 
 
-def steam_runs() -> bool:
+def steam_runs(proc: Path = Path("/proc")) -> bool:
     """Whether the window or the background part of Steam runs."""
     number = _text(Path.home() / ".steam/steam.pid").strip()
 
-    return number.isdecimal() and _text(Path("/proc") / number / "comm").startswith("steam")
+    return number.isdecimal() and _text(proc / number / "comm").startswith("steam")
 
 
 def _open(address: str) -> None:

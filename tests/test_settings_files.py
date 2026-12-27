@@ -4,7 +4,7 @@ import pytest
 from conftest import AXR, USER
 
 from gamma_gui.core.install import Install
-from gamma_gui.core.ltx import OptionsFile
+from gamma_gui.core.ltx import OptionsFile, printable, restore
 from gamma_gui.core.save import ChangedOnDiskError
 from gamma_gui.core.settings import Key, Settings
 
@@ -83,3 +83,13 @@ def test_many_new_keys_get_the_same_places_as_one_after_the_other(install: Insta
 
     many.update(new)
     assert many.render() == one.render()
+
+
+def test_an_edit_on_the_screen_keeps_the_bytes_that_are_no_text(install: Install) -> None:
+    settings = Settings.load(install)
+    key = Key("user", "name")
+    current = settings.get(key) or ""
+    shown = printable(current)
+    assert shown == "\u041f\u0440\u0438\\x98"
+    settings.set(key, restore(f"{shown}!", current))
+    assert settings.user.render() == USER.replace(b"\x98\r\n", b"\x98!\r\n")

@@ -17,7 +17,10 @@ from typing import IO
 from gamma_gui.core.guard import running_programs
 from gamma_gui.core.install import Install
 from gamma_gui.core.ltx import printable
-from gamma_gui.engine.steam import COMPONENTS, OPTIONAL, Adding, Entry, SteamError, look
+from gamma_gui.engine.shortcuts import SteamError
+from gamma_gui.engine.steam import COMPONENTS, OPTIONAL, Adding, Entry, look
+from gamma_gui.engine.steam_look import Plan, apply
+from gamma_gui.engine.web import CancelledError
 
 _LINES = 8
 _POLL = 0.1
@@ -187,10 +190,12 @@ class SteamWork:
     def __init__(self, install: Install) -> None:
         """Prepare the steps of an install."""
         self.install = install
-        # What runs now: "add", the name of a component, or nothing.
+        # What runs now: "add", "look", the name of a component, or nothing.
         self.step = ""
         self.report: Report | None = None
         self.error: Exception | None = None
+        # The folder with the old files, after a change of the look.
+        self.backup: Path | None = None
         # Whether Steam did not add the entry in time.
         self.by_hand = False
         self._cancelled = Event()
@@ -199,12 +204,15 @@ class SteamWork:
         if self.step:
             return
 
-        self.step, self.report, self.error = step, None, None
+        self.step, self.report, self.error, self.backup = step, None, None, None
         self._cancelled = Event()
 
         def work() -> None:
             try:
                 action()
+            except CancelledError:
+                # The user knows.
+                pass
             except Exception as error:
                 # Any failure must reach the window.
                 self.error = error
@@ -246,6 +254,14 @@ class SteamWork:
             self.error = self.report.error
 
         self._run("components", action)
+
+    def apply_look(self, plan: Plan) -> None:
+        """Wait for the end of Steam, then write the look."""
+
+        def action() -> None:
+            self.backup = apply(plan, self._cancelled)
+
+        self._run("look", action)
 
     def cancel(self) -> None:
         """Stop the step."""

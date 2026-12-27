@@ -121,6 +121,26 @@ def _add_steam(
     )
     parts.add_argument("--yes", action="store_true", help="do not ask")
     parts.add_argument("--optional", action="store_true", help="try cmd too, which the game can work without")
+    looks = steps.add_parser(
+        "look",
+        parents=[root],
+        help="show or change the name, the icon and the pictures in Steam, after a question",
+    )
+    looks.add_argument("--name", help="the name in the library")
+    looks.add_argument("--icon", type=Path, metavar="FILE", help="the small picture beside the name")
+
+    for part, help_text in (
+        ("cover", "the upright picture, 600 x 900"),
+        ("banner", "the wide picture, 920 x 430"),
+        ("background", "the large picture behind the title, 1920 x 620"),
+        ("logo", "the title on the background, with transparent parts"),
+    ):
+        looks.add_argument(f"--{part}", type=Path, metavar="FILE", help=help_text)
+
+    looks.add_argument(
+        "--defaults", action="store_true", help="use the look of the app for each part that is empty"
+    )
+    looks.add_argument("--yes", action="store_true", help="do not ask")
 
 
 def _add_updates(
@@ -266,10 +286,11 @@ def _apply(name: str, install: Install, library: Library, save: bool) -> None:
     plan = stage(catalog, preset)
 
     for change in plan.changes:
-        print(f"{change.key}: {change.old} -> {change.new}")
+        old, new = ("none" if value is None else printable(value) for value in (change.old, change.new))
+        print(f"{printable(str(change.key))}: {old} -> {new}")
 
     for key, reason in plan.skipped.items():
-        print(f"{key}: skipped, {reason.value}")
+        print(f"{printable(str(key))}: skipped, {reason.value}")
 
     if save and catalog.settings.save(f"preset {preset.name}"):
         print(f"saved. To undo: gamma-gui restore {catalog.settings.backups.list()[-1].name}")
@@ -377,7 +398,7 @@ def _import(install: Install, arguments: argparse.Namespace) -> None:
         print(f"skipped, unknown command: {printable(key.name)}")
 
     for change in plan.devices:
-        print(f"skipped, setting of a device: {change.key}")
+        print(f"skipped, setting of a device: {printable(str(change.key))}")
 
     if arguments.preview:
         if plan.reshade:

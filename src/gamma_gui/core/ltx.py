@@ -43,6 +43,14 @@ def _escape(found: re.Match[str]) -> str:
     return f"\\x{number & 0xFF:02x}" if number < 0x100 or number >= 0xDC80 else f"\\u{number:04x}"
 
 
+def restore(text: str, original: str) -> str:
+    """Return an edited text of the screen in the form of the file. The parts of the original that show as a number come back."""
+    for sign in set(UNPRINTABLE.findall(original)):
+        text = text.replace(printable(sign), sign)
+
+    return text
+
+
 class LtxFile(ABC):
     """The lines of one file, with an index of the values by section and key."""
 

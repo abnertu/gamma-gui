@@ -22,7 +22,8 @@ from gamma_gui.core.guard import RunningPrograms
 from gamma_gui.core.install import Install
 from gamma_gui.engine import components, steam
 from gamma_gui.engine.components import Installer, Report, SteamWork
-from gamma_gui.engine.steam import COMPONENTS, Adding, Entry, Organizer, SteamError, look, windows_path
+from gamma_gui.engine.shortcuts import SteamError
+from gamma_gui.engine.steam import COMPONENTS, Adding, Entry, Organizer, look, windows_path
 
 ACCOUNT, OTHER_ACCOUNT = "11223344", "55667788"
 NUMBER = 3183997697
@@ -79,7 +80,9 @@ def pack(entries: list[dict[str, str | int]]) -> bytes:
         data += b"\0%d\0" % number
 
         for key, value in entry.items():
-            if isinstance(value, int):
+            if isinstance(value, int) and value > 0xFFFFFFFF:
+                data += b"\7" + key.encode() + b"\0" + struct.pack("<Q", value)
+            elif isinstance(value, int):
                 data += b"\2" + key.encode() + b"\0" + struct.pack("<I", value & 0xFFFFFFFF)
             else:
                 data += b"\1" + key.encode() + b"\0" + os.fsencode(value) + b"\0"

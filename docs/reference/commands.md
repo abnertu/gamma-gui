@@ -337,6 +337,7 @@ positional arguments:
     status      show which steps are done, without a change
     add         ask the running Steam to add Mod Organizer 2 to its library
     components  install the missing Windows components with protontricks, after a question
+    look        show or change the name, the icon and the pictures in Steam, after a question
 
 options:
   -h, --help    show this help message and exit
@@ -372,6 +373,26 @@ options:
   --root ROOT  folder that holds the folders anomaly and gamma (default: the folders from the app)
   --yes        do not ask
   --optional   try cmd too, which the game can work without
+```
+
+## `gamma-gui steam look`
+
+```text
+usage: gamma-gui steam look [-h] [--root ROOT] [--name NAME] [--icon FILE] [--cover FILE]
+                            [--banner FILE] [--background FILE] [--logo FILE] [--defaults] [--yes]
+
+options:
+  -h, --help         show this help message and exit
+  --root ROOT        folder that holds the folders anomaly and gamma (default: the folders from
+                     the app)
+  --name NAME        the name in the library
+  --icon FILE        the small picture beside the name
+  --cover FILE       the upright picture, 600 x 900
+  --banner FILE      the wide picture, 920 x 430
+  --background FILE  the large picture behind the title, 1920 x 620
+  --logo FILE        the title on the background, with transparent parts
+  --defaults         use the look of the app for each part that is empty
+  --yes              do not ask
 ```
 
 ## `gamma-gui backups`

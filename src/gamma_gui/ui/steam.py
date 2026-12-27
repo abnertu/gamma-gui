@@ -8,8 +8,11 @@ from gi.repository import Adw, Gdk, GLib, Gtk
 from gamma_gui.core.errors import AppError, explain
 from gamma_gui.engine import steam
 from gamma_gui.engine.components import SteamWork
-from gamma_gui.engine.steam import OPTIONAL, Organizer, Setup, SteamError
+from gamma_gui.engine.shortcuts import SteamError
+from gamma_gui.engine.steam import OPTIONAL, Entry, Organizer, Setup
+from gamma_gui.engine.steam_look import Plan
 from gamma_gui.i18n import Translator
+from gamma_gui.ui.steam_look import LookDialog
 
 _POLL_MILLISECONDS = 700
 
@@ -45,7 +48,8 @@ class SteamSteps(Adw.Bin):
         self._translate = translate
         self._reload = reload
         self._error: Exception | None = None
-        self._expanded = False
+        # The result of a change of the look is in one of the rows.
+        self._expanded = bool(work.backup)
         self._shown: object = None
         self._timer = 0
         self._look()
@@ -71,7 +75,16 @@ class SteamSteps(Adw.Bin):
     def _look(self) -> bool:
         """Follow the changes that the user makes in Steam and in Mod Organizer."""
         setup, work = steam.look(self._install), self._work
-        state = (setup, work.step, work.report, work.error, work.by_hand, self._error, self._can_start())
+        state = (
+            setup,
+            work.step,
+            work.report,
+            work.error,
+            work.by_hand,
+            work.backup,
+            self._error,
+            self._can_start(),
+        )
 
         if state != self._shown:
             self._shown = state
@@ -92,7 +105,8 @@ class SteamSteps(Adw.Bin):
         is_quiet = not (self._work.step or self._current_error() or failed)
 
         if not is_quiet or not (setup.is_done or setup.works_without):
-            group = Adw.PreferencesGroup(title=translate("Next steps"))
+            is_ready = setup.is_done or setup.works_without
+            group = Adw.PreferencesGroup(title="Steam" if is_ready else translate("Next steps"))
 
             for row in rows:
                 group.add(row)
@@ -169,9 +183,24 @@ class SteamSteps(Adw.Bin):
             row.add_prefix(Gtk.Image(icon_name="dialog-warning-symbolic"))
             rows.append(row)
 
+        if self._work.step == "look":
+            row = self._step(
+                "Exit Steam now",
+                self._translate(
+                    "Select Steam > Exit in its menu. The app then writes the name and the pictures. "
+                    "The other steps wait for this."
+                ),
+            )
+            row.add_suffix(Adw.Spinner())
+            row.add_suffix(self._button("Cancel", self._work.cancel))
+            rows.append(row)
+
         rows += [self._build_programs(setup), self._build_entry(setup), self._build_prefix(setup)]
         rows += self._build_components(setup)
         rows.append(self._build_organizer(setup))
+
+        if setup.entry:
+            rows.append(self._build_look(setup.entry))
 
         return rows
 
@@ -245,7 +274,7 @@ class SteamSteps(Adw.Bin):
 
     def _build_components(self, setup: Setup) -> list[Adw.ActionRow]:
         translate, work = self._translate, self._work
-        runs = bool(work.step) and work.step != "add"
+        runs = bool(work.step) and work.step not in ("add", "look")
 
         if setup.missing or runs:
             lines = [", ".join(setup.missing)] if setup.missing else []
@@ -319,7 +348,37 @@ class SteamSteps(Adw.Bin):
 
         return row
 
+    def _build_look(self, entry: Entry) -> Adw.ActionRow:
+        translate = self._translate
+
+        if backup := self._work.backup:
+            text = translate("Start Steam again to see the change. The old files are in {}").format(backup)
+            row = self._step("The name and the pictures are set", text, done=True)
+        else:
+            row = _plain_row(
+                translate("Name and pictures"), translate("Optional: how Steam shows Mod Organizer 2.")
+            )
+            row.add_prefix(Gtk.Image(icon_name="image-x-generic-symbolic"))
+
+        row.add_suffix(self._button("Change…", partial(self._on_look, entry), enabled=not self._work.step))
+
+        return row
+
     # The actions.
+
+    def _on_look(self, entry: Entry) -> None:
+        self._error = None
+
+        try:
+            LookDialog(entry, self._translate, self._on_apply_look).present(self)
+        except SteamError as error:
+            self._error = error
+            self._look()
+
+    def _on_apply_look(self, plan: Plan) -> None:
+        self._expanded = True
+        self._work.apply_look(plan)
+        self._look()
 
     def _on_add(self) -> None:
         self._error = None

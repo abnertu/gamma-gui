@@ -5,11 +5,14 @@ import signal
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from threading import Event
 
 from gamma_gui.core.install import Install
 from gamma_gui.core.ltx import printable
 from gamma_gui.engine.components import Installer
-from gamma_gui.engine.steam import OPTIONAL, Adding, Organizer, Setup, SteamError, look, windows_path
+from gamma_gui.engine.shortcuts import SteamError
+from gamma_gui.engine.steam import OPTIONAL, Adding, Organizer, Setup, look, windows_path
+from gamma_gui.engine.steam_look import PICTURES, Look, apply, default_look, prepare, read_present
 from gamma_gui.engine.web import CancelledError
 from gamma_gui.update_cli import agreed
 
@@ -124,6 +127,63 @@ def _install_components(setup: Setup, arguments: argparse.Namespace) -> int:
     return 1 if report.failed.keys() - {OPTIONAL} else 0
 
 
+def _change_look(setup: Setup, arguments: argparse.Namespace) -> int:
+    if setup.entry is None:
+        raise SteamError("Mod Organizer 2 is not in the library of Steam any more")
+
+    present = read_present(setup.entry)
+    base = default_look(present) if arguments.defaults else Look()
+    chosen = {part: path for part in PICTURES if (path := getattr(arguments, part)) is not None}
+    wanted = Look(
+        base.name if arguments.name is None else arguments.name,
+        arguments.icon or base.icon,
+        {**base.pictures, **chosen},
+    )
+
+    if wanted == Look() and not arguments.defaults:
+        print(f"name: {printable(present.name)}")
+        print(f"icon: {'found' if present.icon else 'missing'}")
+
+        for part in PICTURES:
+            print(f"{part}: {'found' if part in present.pictures else 'missing'}")
+
+        return 0
+
+    plan = prepare(setup.entry, wanted)
+
+    if plan.keeps_name:
+        print("the name stays, because this old entry would lose its prefix with another one")
+
+    if plan.is_empty:
+        print("nothing changes")
+        return 0
+
+    if plan.name is not None:
+        print(f"name: {printable(present.name)} -> {printable(plan.name)}")
+
+    for part in [*(["icon"] if plan.icon else []), *plan.pictures]:
+        is_new = part not in present.pictures and not (part == "icon" and present.icon)
+        print(f"{part}: {'new' if is_new else 'replaced'}")
+
+    if not arguments.yes and not agreed("Change this in Steam now?"):
+        return 1
+
+    def wait() -> None:
+        if not sys.stdin.isatty():
+            raise SteamError("exit Steam first")
+
+        print("exit Steam now (Steam > Exit). The change comes after that", flush=True)
+
+    cancelled = Event()
+
+    with _on_interrupt(cancelled.set):
+        backup = apply(plan, cancelled, wait)
+
+    print(f"the change is there at the next start of Steam. Backup: {backup}")
+
+    return 0
+
+
 def run(install: Install, arguments: argparse.Namespace) -> int:
     """Show or do the steps of Steam."""
     setup = look(install)
@@ -133,6 +193,8 @@ def run(install: Install, arguments: argparse.Namespace) -> int:
             return _add(install, setup)
         case "components":
             return _install_components(setup, arguments)
+        case "look":
+            return _change_look(setup, arguments)
         case _:
             _print_state(install, setup)
 

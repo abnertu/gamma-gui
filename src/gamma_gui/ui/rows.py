@@ -1,5 +1,6 @@
 """One row for each option or raw value."""
 
+import math
 import re
 from collections.abc import Callable
 
@@ -7,6 +8,7 @@ from gi.repository import Adw, Gtk
 
 from gamma_gui.core.catalog import Catalog, InvalidValueError, Kind, Option
 from gamma_gui.core.keys import UNBOUND, key_from_button, key_from_linux, key_name
+from gamma_gui.core.ltx import printable, restore
 from gamma_gui.core.settings import Key
 from gamma_gui.i18n import Translator
 
@@ -60,6 +62,16 @@ def _entry(width: int, commit: Callable[[str], bool]) -> Gtk.Entry:
     entry.connect("activate", apply)
 
     return entry
+
+
+def _position(value: str | None, lowest: float) -> float:
+    """Return the place of a slider. A file can hold a text in the place of the number."""
+    try:
+        number = float(value or "")
+    except ValueError:
+        return lowest
+
+    return number if math.isfinite(number) else lowest
 
 
 class OptionRow(Adw.ActionRow):
@@ -125,11 +137,14 @@ class OptionRow(Adw.ActionRow):
             case Kind.SWITCH:
                 return self._editor.translate("On" if value == "true" else "Off")
             case Kind.KEY:
-                return key_name(value)
+                return printable(key_name(value))
             case Kind.CHOICE:
-                return next((choice.label for choice in self.option.choices if choice.value == value), value)
+                return next(
+                    (choice.label for choice in self.option.choices if choice.value == value),
+                    printable(value),
+                )
             case _:
-                return value
+                return printable(value)
 
     def _build_control(self) -> Gtk.Widget:
         match self.option.kind:
@@ -145,7 +160,13 @@ class OptionRow(Adw.ActionRow):
                 return self._build_text()
 
     def _commit(self, value: str) -> bool:
-        if self._refreshing or value == (self._editor.catalog.value(self.option) or ""):
+        if self._refreshing:
+            return True
+
+        current = self._editor.catalog.value(self.option) or ""
+        value = restore(value, current)
+
+        if value == current:
             return True
 
         accepted = self._editor.change(self.option, value)
@@ -182,7 +203,7 @@ class OptionRow(Adw.ActionRow):
 
             # A stored value outside the list stays until the user picks another one.
             if value not in values:
-                names.append(self._editor.translate("{} (not in the list)").format(value or "—"))
+                names.append(self._editor.translate("{} (not in the list)").format(printable(value or "—")))
                 menu.set_selected(len(values))
             else:
                 menu.set_selected(values.index(value))
@@ -219,11 +240,11 @@ class OptionRow(Adw.ActionRow):
             entry.set_tooltip_text(f"{low:.10g} – {high:.10g}")
 
         def update(value: str | None) -> None:
-            entry.set_text(value or "")
+            entry.set_text(printable(value or ""))
             entry.remove_css_class("error")
 
-            if scale is not None and value:
-                scale.set_value(float(value))
+            if scale is not None:
+                scale.set_value(_position(value, scale.get_adjustment().get_lower()))
 
         box.append(entry)
         self._update = update
@@ -232,7 +253,7 @@ class OptionRow(Adw.ActionRow):
 
     def _build_text(self) -> Gtk.Widget:
         entry = _entry(22, self._commit)
-        self._update = lambda value: entry.set_text(value or "")
+        self._update = lambda value: entry.set_text(printable(value or ""))
 
         return entry
 
@@ -277,7 +298,7 @@ class OptionRow(Adw.ActionRow):
         for controller in (keys, mouse, focus):
             button.add_controller(controller)
 
-        self._update = lambda value: button.set_label(key_name(value))
+        self._update = lambda value: button.set_label(printable(key_name(value)))
 
         return button
 
@@ -286,20 +307,23 @@ class RawRow(Adw.ActionRow):
     """Show a value that no menu describes."""
 
     def __init__(self, editor: Editor, key: Key) -> None:
-        super().__init__(title=key.name, use_markup=False, title_lines=2)
+        super().__init__(title=printable(key.name), use_markup=False, title_lines=2)
         self._editor = editor
         self._key = key
         self._entry = _entry(28, self._commit)
-        self._entry.update_property([Gtk.AccessibleProperty.LABEL], [key.name])
+        self._entry.update_property([Gtk.AccessibleProperty.LABEL], [printable(key.name)])
         self.add_suffix(self._entry)
         self.refresh()
 
     def refresh(self) -> None:
         """Show the current value of the file."""
-        self._entry.set_text(self._editor.catalog.settings.get(self._key) or "")
+        self._entry.set_text(printable(self._editor.catalog.settings.get(self._key) or ""))
 
     def _commit(self, value: str) -> bool:
-        if value != (self._editor.catalog.settings.get(self._key) or ""):
+        current = self._editor.catalog.settings.get(self._key) or ""
+        value = restore(value, current)
+
+        if value != current:
             try:
                 self._editor.catalog.settings.set(self._key, value)
             except ValueError:
