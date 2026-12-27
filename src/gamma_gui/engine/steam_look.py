@@ -13,7 +13,7 @@ import unicodedata
 import zlib
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from threading import Event
@@ -119,9 +119,16 @@ def _grid(entry: Entry) -> Path:
 
 def _files(entry: Entry, part: str) -> list[Path]:
     """Return the files of one picture. More than one format can be there."""
-    names = [_grid(entry) / f"{entry.number}{PICTURES[part]}{ending}" for ending in _FORMATS]
+    return [path for path in _places(entry, part) if path.is_file()]
 
-    return [name for name in names if name.is_file()]
+
+def _places(entry: Entry, part: str) -> list[Path]:
+    return [_grid(entry) / f"{entry.number}{PICTURES[part]}{ending}" for ending in _FORMATS]
+
+
+def _links(entry: Entry, part: str) -> dict[Path, str]:
+    """Return the pictures that are links, also without a target, with the text of each link."""
+    return {path: os.readlink(path) for path in _places(entry, part) if path.is_symlink()}
 
 
 def read_present(entry: Entry) -> Present:
@@ -204,11 +211,22 @@ def _icon_path(data: bytes) -> Path:
     return pack_folder().parent / "steam-icons" / f"{hashlib.sha256(data).hexdigest()[:16]}{_ending(data)}"
 
 
+def with_name(plan: Plan, wanted: str | None) -> Plan:
+    """Return the plan with another name. This reads no picture."""
+    present = read_present(plan.entry)
+    name = None if wanted is None else check_name(wanted)
+    name = None if name == present.name else name
+
+    return replace(
+        plan,
+        name=name if present.can_rename else None,
+        keeps_name=name is not None and not present.can_rename,
+    )
+
+
 def prepare(entry: Entry, look: Look) -> Plan:
     """Read and check all parts of a look. Leave out what is there already."""
     present = read_present(entry)
-    name = None if look.name is None else check_name(look.name)
-    name = None if name == present.name else name
     icon = None if look.icon is None else read_picture(look.icon)
 
     if icon is not None and present.icon == _icon_path(icon):
@@ -216,17 +234,13 @@ def prepare(entry: Entry, look: Look) -> Plan:
 
     pictures = {part: read_picture(path) for part, path in look.pictures.items()}
 
-    return Plan(
-        entry,
-        name if present.can_rename else None,
-        icon,
-        {
-            part: data
-            for part, data in pictures.items()
-            if part not in present.pictures or _content(present.pictures[part]) != data
-        },
-        keeps_name=name is not None and not present.can_rename,
-    )
+    pictures = {
+        part: data
+        for part, data in pictures.items()
+        if part not in present.pictures or _content(present.pictures[part]) != data
+    }
+
+    return with_name(Plan(entry, None, icon, pictures), look.name)
 
 
 def _require_closed() -> None:
@@ -261,6 +275,10 @@ class _Writer:
         last = max((_backup_number(path) for path in _backups(self._store)), default=0)
         self.backup = self._store / f"{last + 1:06}_{datetime.now():%Y-%m-%d_%H-%M-%S-%f}"
         self._old = [path for part in plan.pictures for path in _files(plan.entry, part)]
+        # A picture can be a link to the only copy of the user, so the app never writes through it.
+        self._links = {
+            path: text for part in plan.pictures for path, text in _links(plan.entry, part).items()
+        }
         self._new: list[Path] = []
         self._parts: list[Path] = []
         self._removed: list[Path] = []
@@ -313,6 +331,7 @@ class _Writer:
 
         # A folder without this text is no full backup.
         text = f"{self._file.name} belongs into {self._file.parent}\nThe pictures belong into {self._grid}\n"
+        text += "".join(f"{path.name} was a link to {target}\n" for path, target in self._links.items())
         (self.backup / "where.txt").write_text(text, "utf-8", "surrogateescape")
 
     def _store_icon(self, path: Path, data: bytes) -> None:
@@ -336,9 +355,10 @@ class _Writer:
         return path
 
     def _replace(self, part: str, source: Path) -> None:
-        for path in _files(self._plan.entry, part):
-            self._removed.append(path)
-            path.unlink()
+        for path in _places(self._plan.entry, part):
+            if path in self._old or path in self._links:
+                self._removed.append(path)
+                path.unlink()
 
         ending = _ending(self._plan.pictures[part])
         target = self._grid / f"{self._plan.entry.number}{PICTURES[part]}{ending}"
@@ -351,7 +371,10 @@ class _Writer:
                 path.unlink(missing_ok=True)
 
             for path in self._removed:
-                shutil.copy2(self.backup / path.name, path)
+                if path in self._links:
+                    path.symlink_to(self._links[path])
+                else:
+                    shutil.copy2(self.backup / path.name, path)
         except OSError as error:
             raise SteamError(
                 "the write failed, and the old pictures are not all back. They are in {}", self.backup

@@ -16,6 +16,7 @@ from gamma_gui.engine.definition import Mod
 from gamma_gui.engine.download import Cache, Wanted
 from gamma_gui.engine.layout import Layout
 from gamma_gui.engine.moddb import ModDB
+from gamma_gui.engine.organizer import VERSION
 from gamma_gui.engine.record import Record
 from gamma_gui.engine.verify import Comparison
 from gamma_gui.engine.web import Client
@@ -27,8 +28,9 @@ ANOMALY_SIZE, GAMMA_SIZE, CACHE_SIZE = 20 * 10**9, 95 * 10**9, 65 * 10**9
 BASE = (
     ANOMALY,
     Wanted(
-        "https://github.com/ModOrganizer2/modorganizer/releases/download/v2.5.2/Mod.Organizer-2.5.2.7z",
-        "https://github.com/ModOrganizer2/modorganizer/releases/tag/v2.5.2",
+        "https://github.com/ModOrganizer2/modorganizer/releases/download/"
+        f"v{VERSION}/Mod.Organizer-{VERSION}.7z",
+        f"https://github.com/ModOrganizer2/modorganizer/releases/tag/v{VERSION}",
         ORGANIZER_ARCHIVE,
         149660212,
         "b223ce1297107adbabb3fbaa3769eb2b",

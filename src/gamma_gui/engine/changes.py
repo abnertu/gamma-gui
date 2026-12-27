@@ -24,6 +24,8 @@ from gamma_gui.engine.verify import USED_UP, Comparison, Difference
 
 # Building several folders at the same time keeps all processors busy.
 BUILDERS = 4
+# The profile of Mod Organizer that a new install gets.
+PROFILE = "G.A.M.M.A"
 
 
 @dataclass
@@ -284,4 +286,4 @@ def _mod_list(install: Install) -> Path:
         return install.mod_list
     except InstallError, OSError:
         # Mod Organizer makes its settings file at its first start.
-        return install.gamma / "profiles/G.A.M.M.A/modlist.txt"
+        return install.gamma / "profiles" / PROFILE / "modlist.txt"

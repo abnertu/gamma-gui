@@ -10,12 +10,12 @@ import subprocess
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from enum import Enum
 from pathlib import Path
 from urllib.parse import quote
 
 from gamma_gui.config import Config
 from gamma_gui.core.install import Install
+from gamma_gui.engine.organizer import Organizer, did_run, read_folder
 from gamma_gui.engine.shortcuts import SteamError, integer, number_of, read_shortcuts
 
 # The game needs these Windows components. The list and its order come from the guide of v1ld.
@@ -28,15 +28,6 @@ TOOLS = ("protontricks", "winetricks")
 PERMISSION = Path("/tmp/addnonsteamgamefile")
 _ROOTS = (".steam/root", ".steam/steam", ".local/share/Steam", ".steam/debian-installation")
 _PREFIX_FILES = ("version", "config_info", "pfx/user.reg")
-_ESCAPE = re.compile(r"\\(?:x([0-9a-fA-F]+)|(.))")
-
-
-class Organizer(Enum):
-    """What the first start of Mod Organizer left behind."""
-
-    NEW = "new"
-    OTHER_FOLDER = "other folder"
-    READY = "ready"
 
 
 @dataclass(frozen=True)
@@ -95,6 +86,8 @@ class Setup:
     organizer: Organizer = Organizer.NEW
     # The folder of the game that Mod Organizer uses, if it is another one.
     other_folder: str = ""
+    # Whether Mod Organizer ran. The app writes the settings of a new install before that.
+    did_run: bool = False
 
     @property
     def is_done(self) -> bool:
@@ -104,7 +97,7 @@ class Setup:
     @property
     def works_without(self) -> bool:
         """Whether Mod Organizer ran before without an entry of Steam, so that the user has another way."""
-        return self.entry is None and self.organizer is Organizer.READY
+        return self.entry is None and self.organizer is Organizer.READY and self.did_run
 
 
 def _text(path: Path) -> str:
@@ -154,56 +147,13 @@ def find_root() -> Path | None:
     return next((folder.resolve() for folder in folders if (folder / "steamapps").is_dir()), None)
 
 
-def windows_path(path: Path) -> str:
-    """Return a path in the form that a Windows program shows under Proton."""
-    return "Z:" + str(path.absolute()).replace("/", "\\")
-
-
-def _unescape(value: str) -> str:
-    """Decode a value of the settings format of Qt."""
-    value = value.strip().strip('"')
-    packed = re.fullmatch(r"@ByteArray\((.*)\)", value)
-    text = _ESCAPE.sub(
-        lambda found: chr(int(found[1], 16)) if found[1] else found[2], packed[1] if packed else value
-    )
-
-    if packed:
-        try:
-            return text.encode("latin-1").decode("utf-8", "replace")
-        except UnicodeEncodeError:
-            # The file holds the letters themselves.
-            return text
-
-    return text
-
-
-def _organizer(install: Install) -> tuple[Organizer, str]:
-    found = re.search(r"^gamePath=(.+)$", _text(install.gamma / "ModOrganizer.ini"), re.MULTILINE)
-
-    if found is None:
-        return Organizer.NEW, ""
-
-    folder = _unescape(found[1])
-    path = Path(re.sub(r"^[zZ]:", "", folder.replace("\\", "/")))
-
-    if str(path).casefold() == str(install.anomaly.absolute()).casefold():
-        return Organizer.READY, ""
-
-    try:
-        same = os.path.samefile(path, install.anomaly)
-    except OSError, ValueError:
-        same = False
-
-    return (Organizer.READY, "") if same else (Organizer.OTHER_FOLDER, folder)
-
-
 def look(install: Install) -> Setup:
     """Read the state of each step. This writes nothing."""
     root = find_root()
     entries = find_entries(root, install) if root else []
     entry = entries[0] if entries else None
     present = entry.components if entry else frozenset()
-    organizer, other = _organizer(install)
+    organizer, other = read_folder(install)
 
     return Setup(
         root=root if shutil.which("steam") or entry else None,
@@ -216,6 +166,7 @@ def look(install: Install) -> Setup:
         has_optional=OPTIONAL in present,
         organizer=organizer,
         other_folder=other,
+        did_run=did_run(install),
     )
 
 
@@ -267,7 +218,9 @@ class Adding:
         made = self._permit()
 
         try:
-            _open(f"steam://addnonsteamgame/{quote(str(self.install.gamma / 'ModOrganizer.exe'), safe='')}")
+            _open(
+                f"steam://addnonsteamgame/{quote(os.fsencode(self.install.gamma / 'ModOrganizer.exe'), safe='')}"
+            )
             end = time.monotonic() + self.limit
 
             while not self.stopped():

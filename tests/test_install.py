@@ -24,6 +24,7 @@ from gamma_gui.engine.check import Check
 from gamma_gui.engine.download import Cache, Wanted
 from gamma_gui.engine.install import FolderError, NewInstall
 from gamma_gui.engine.layout import ANOMALY_ARCHIVE
+from gamma_gui.engine.organizer import Organizer, read_folder
 from gamma_gui.engine.repos import DEFINITION
 from gamma_gui.engine.verify import Comparer
 from gamma_gui.engine.web import Client
@@ -132,10 +133,48 @@ def test_a_new_install_equals_the_published_files(world: World) -> None:
     assert comparison.differences == {}
 
 
+def test_a_new_install_needs_no_first_choice(world: World, tmp_path: Path) -> None:
+    world.install = Install.from_root(tmp_path / "Spiele, éa 'x'")
+    make(world)
+    # The way of Qt: quotes around a comma, bytes of UTF-8 as numbers, and also the hex digit after them.
+    folder = "Z:" + str(tmp_path).replace("/", r"\\") + r"\\Spiele, \xc3\xa9\x61 'x'\\anomaly"
+    text = (
+        "[General]\r\ngameName=STALKER Anomaly\r\nselected_profile=@ByteArray(G.A.M.M.A)\r\n"
+        f'gamePath="@ByteArray({folder})"\r\nversion=2.5.2\r\nfirst_start=false\r\n'
+    )
+    assert (world.install.gamma / "ModOrganizer.ini").read_bytes() == text.encode()
+    assert read_folder(world.install)[0] is Organizer.READY
+    assert Settings.load(world.install).axr.path == world.install.gamma / "mods" / MCM / OPTIONS
+
+
+@pytest.mark.parametrize("name", ["a;b", "a:b", "a\\b", "a?"])
+def test_a_folder_that_windows_cannot_use_keeps_the_steps_by_hand(
+    world: World, tmp_path: Path, name: str
+) -> None:
+    world.install = Install.from_root(tmp_path / name)
+    make(world)
+    assert not (world.install.gamma / "ModOrganizer.ini").exists()
+
+
+def test_an_update_leaves_the_file_of_mod_organizer_alone(
+    commands: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make(commands)
+    file = commands.install.gamma / "ModOrganizer.ini"
+    data = file.read_bytes().replace(b"2.5.2", b"2.6.0") + b"\r\n[customExecutables]\r\nsize=0\n"
+    file.write_bytes(data)
+    publish_second_version(commands)
+
+    assert run(monkeypatch, commands, "update", "--yes") == 0
+    assert file.read_bytes() == data
+
+
 def test_an_update_works_before_the_first_start_of_mod_organizer(
     commands: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     make(commands)
+    # An earlier version of the app did not write this file.
+    (commands.install.gamma / "ModOrganizer.ini").unlink()
     options = commands.install.gamma / "mods" / MCM / OPTIONS
     options.write_bytes(options.read_bytes().replace(b"= 5", b"= 9"))
     publish_second_version(commands)
@@ -147,6 +186,7 @@ def test_an_update_works_before_the_first_start_of_mod_organizer(
     assert "fov 80.\n" in text
     assert "rs_screenmode borderless\n" in text
     assert "+4- New - Di" in (commands.install.gamma / "profiles/G.A.M.M.A/modlist.txt").read_text()
+    assert not (commands.install.gamma / "ModOrganizer.ini").exists()
 
 
 def test_a_folder_with_other_content_is_refused(world: World, tmp_path: Path) -> None:
@@ -186,6 +226,7 @@ def test_a_stopped_install_goes_on(world: World, tmp_path: Path, left: int) -> N
     assert (world.install.gamma / "plugins/a.dll").read_text() == "plugin"
     assert (world.install.gamma / "ModOrganizer.exe").read_text() == "program"
     assert b"borderless" in (world.install.anomaly / "appdata/user.ltx").read_bytes()
+    assert read_folder(world.install)[0] is Organizer.READY
     assert Comparer(world.install, world.files()).installed(lambda _done, _total: None).differences == {}
 
 
@@ -264,10 +305,12 @@ def test_the_update_command_skips_only_what_the_user_names(
     commands.install_with_launcher()
     publish_second_version(commands)
     commands.site.faults = {"/addons/mirror/4/1/abc": 404}
+    monkeypatch.setattr(update_cli, "download_folder", lambda: commands.cache.parent / "a\x1b[31m")
     before = installed(commands)
 
     assert run(monkeypatch, commands, "update", "--yes") == 1
     text = capsys.readouterr().err
+    assert r"/a\x1b[31m and" in text
     assert "no file: 4- New - Di" in text
     assert "https://www.moddb.com/mods/m/addons/4" in text
     assert installed(commands) == before
@@ -337,14 +380,6 @@ def test_a_dropped_patch_stays_without_the_archive_of_anomaly(world: World) -> N
 
     # The archive could hold another version of this file, and the game needs it.
     assert check.plan().obsolete == []
-
-
-def test_settings_load_after_mod_organizer_ran(world: World) -> None:
-    make(world)
-    text = b"[General]\r\nselected_profile=@ByteArray(G.A.M.M.A)\r\n"
-    write(world.install.gamma / "ModOrganizer.ini", text)
-
-    assert Settings.load(world.install).axr.path == world.install.gamma / "mods" / MCM / OPTIONS
 
 
 def test_the_command_takes_a_named_file(

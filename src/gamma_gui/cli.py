@@ -6,6 +6,7 @@ import sys
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
+from typing import NoReturn, override
 
 from gamma_gui import steam_cli, update_cli
 from gamma_gui.config import Config
@@ -13,7 +14,7 @@ from gamma_gui.core.catalog import Catalog, GameOnlyError
 from gamma_gui.core.errors import AppError
 from gamma_gui.core.guard import GameRunningError, running_programs
 from gamma_gui.core.install import Install, InstallError
-from gamma_gui.core.ltx import printable
+from gamma_gui.core.ltx import printable, printable_lines
 from gamma_gui.core.presets import Library, stage
 from gamma_gui.core.reinstall import Original, Reinstalled
 from gamma_gui.core.reshade import Reshade
@@ -24,9 +25,17 @@ from gamma_gui.engine.verify import Comparer, open_cache
 from gamma_gui.engine.web import CancelledError
 
 
+class _Parser(argparse.ArgumentParser):
+    """A parser whose errors cannot control the terminal. The parsers of the commands are of this kind too."""
+
+    @override
+    def error(self, message: str) -> NoReturn:
+        super().error(printable_lines(message))
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Return the parser. The reference documentation comes from it too."""
-    parser = argparse.ArgumentParser(
+    parser: argparse.ArgumentParser = _Parser(
         prog="gamma-gui", description="Configure S.T.A.L.K.E.R. GAMMA without starting the game."
     )
     commands = parser.add_subparsers(dest="command", metavar="COMMAND")
@@ -273,7 +282,7 @@ def _preset(arguments: argparse.Namespace) -> None:
                 print(f"{preset.name}  {preset.description}".rstrip())
 
             for path, error in library.damaged.items():
-                print(f"{path}: {error}", file=sys.stderr)
+                print(printable_lines(f"{path}: {error}"), file=sys.stderr)
         case "import":
             try:
                 print(library.load(arguments.file))
@@ -547,11 +556,14 @@ def main() -> int:
         )
         return 1
     except ChangedOnDiskError as error:
-        print(f"gamma-gui: {error}. Run the command again", file=sys.stderr)
+        print(printable_lines(f"gamma-gui: {error}. Run the command again"), file=sys.stderr)
         return 1
     except GameOnlyError as error:
-        print(f"gamma-gui: change {error} in the game. Code of the game applies it", file=sys.stderr)
+        print(
+            printable_lines(f"gamma-gui: change {error} in the game. Code of the game applies it"),
+            file=sys.stderr,
+        )
         return 1
     except (AppError, ValueError, OSError) as error:
-        print(f"gamma-gui: {error}", file=sys.stderr)
+        print(printable_lines(f"gamma-gui: {error}"), file=sys.stderr)
         return 1

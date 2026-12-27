@@ -86,7 +86,7 @@ ModDB can refuse a page to the app. The app does not pass a bot check. After too
 1. Select `Install GAMMA into new folders…` on the page that asks for the folders.
 2. Choose two empty folders and a folder for the downloads. The install needs about 180 GB.
 3. Select `Install`.
-4. Follow the steps on the page. They add Mod Organizer 2 to Steam, install the Windows components, and show what to choose at the first start.
+4. Follow the steps on the page. They add Mod Organizer 2 to Steam and install the Windows components. The app already set the folder of the game in Mod Organizer 2.
 
 The steps need `protontricks`, `winetricks` and a running Steam. They come from the [guide of v1ld](https://gist.github.com/v1ld/e9069af307bd90495e0b345f3a260725). The app does not support Steam as a Flatpak. Steam adds the entry itself. When all steps are done, the page shows them as one closed row.
 
@@ -95,7 +95,7 @@ The steps need `protontricks`, `winetricks` and a running Steam. They come from 
 ### Move to another computer
 
 1. On the old computer, select `Export all settings…` in the menu of the title bar. The app writes one ZIP file.
-2. On the new computer, [install GAMMA](#install-gamma) and start it one time.
+2. On the new computer, [install GAMMA](#install-gamma).
 3. Select `Import all settings…`. The app lists each change before it writes.
 
 The file holds the settings, the key bindings, your presets and your ReShade files. It does not hold saved games. The settings of the screen, the graphics card and the sound device stay as they are, unless you turn on their switch.

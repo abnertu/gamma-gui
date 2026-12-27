@@ -30,6 +30,7 @@ from gamma_gui.core.settings import Settings
 from gamma_gui.engine.archive import ArchiveFileError, extract
 from gamma_gui.engine.changes import (
     BUILDERS,
+    PROFILE,
     Personal,
     Plan,
     make_plan,
@@ -39,6 +40,7 @@ from gamma_gui.engine.changes import (
 )
 from gamma_gui.engine.download import Wanted, download_folder
 from gamma_gui.engine.layout import OPTIONS, Files, build
+from gamma_gui.engine.organizer import VERSION, first_settings
 from gamma_gui.engine.record import Record
 from gamma_gui.engine.repos import DEFINITION, REPOS, SETUP, Blob, Repo
 from gamma_gui.engine.space import require_space
@@ -47,7 +49,7 @@ from gamma_gui.engine.web import Client
 
 STAGING = ".gamma-gui-update"
 BACKUP = "gamma-gui-backup"
-ORGANIZER_ARCHIVE = "modorganizer-Mod.Organizer-2.5.2.7z"
+ORGANIZER_ARCHIVE = f"modorganizer-Mod.Organizer-{VERSION}.7z"
 _COPY = ".Grok's Modpack Installer"
 
 Progress = Callable[[str, int, int], None]
@@ -677,6 +679,12 @@ class Update:
             # Wine shows the game in a window without this mode. gamma-launcher sets it too.
             file.set("", "rs_screenmode", "borderless")
             replace_file(path, file.render())
+
+        path = self._install.gamma / "ModOrganizer.ini"
+        settings = first_settings(self._install, PROFILE)
+
+        if settings and not path.exists():
+            replace_file(path, settings)
 
     def _write_mod_list(self, path: Path, text: str) -> None:
         data = text.encode()

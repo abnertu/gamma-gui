@@ -9,7 +9,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Gsk, Gtk
 from gamma_gui.core.errors import explain
 from gamma_gui.engine.shortcuts import SteamError
 from gamma_gui.engine.steam import Entry
-from gamma_gui.engine.steam_look import ART, Look, Plan, default_look, prepare, read_present
+from gamma_gui.engine.steam_look import ART, Look, Plan, default_look, prepare, read_present, with_name
 from gamma_gui.i18n import Translator
 
 _ICON = "icon"
@@ -58,6 +58,8 @@ class LookDialog(Adw.Dialog):
         self._translate = translate
         self._use = use
         self._plan: Plan | None = None
+        # The plan of the pictures alone, or the reason why there is none.
+        self._pictures: Plan | SteamError
         self._files: dict[str, Path] = {}
         self._menus: dict[str, Gtk.DropDown] = {}
         self._previews: dict[str, Gtk.Picture] = {}
@@ -66,7 +68,7 @@ class LookDialog(Adw.Dialog):
         self._name = Adw.EntryRow(title=translate("Name in the library"), use_markup=False)
         self._name.set_text(preset.name or self._present.name)
         self._name.set_sensitive(self._present.can_rename)
-        self._name.connect("changed", lambda _: self._check())
+        self._name.connect("changed", lambda _: self._check_name())
         names = Adw.PreferencesGroup()
         names.add(self._name)
 
@@ -196,14 +198,29 @@ class LookDialog(Adw.Dialog):
     def _check(self) -> None:
         """Allow the change only if it is valid and changes something."""
         look = Look(
-            self._name.get_text() if self._present.can_rename else None,
+            None,
             self._chosen(_ICON),
             {part: path for part in _PARTS if part != _ICON and (path := self._chosen(part))},
         )
+
+        try:
+            self._pictures = prepare(self._entry, look)
+        except SteamError as error:
+            self._pictures = error
+
+        self._check_name()
+
+    def _check_name(self) -> None:
+        """Check the name alone. A read of all pictures at each key makes the typing slow."""
         problem = ""
 
         try:
-            self._plan = prepare(self._entry, look)
+            if isinstance(self._pictures, SteamError):
+                raise self._pictures
+
+            self._plan = with_name(
+                self._pictures, self._name.get_text() if self._present.can_rename else None
+            )
         except SteamError as error:
             self._plan = None
             problem = explain(error, self._translate)

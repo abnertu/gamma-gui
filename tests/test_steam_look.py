@@ -8,6 +8,7 @@ import threading
 import time
 from collections.abc import Callable
 from datetime import datetime, tzinfo
+from functools import partial
 from pathlib import Path
 from threading import Event
 
@@ -15,12 +16,12 @@ import pytest
 from conftest import write
 from test_steam import ACCOUNT, NUMBER, OTHER_ACCOUNT, Home, home
 
-from gamma_gui import cli
+from gamma_gui import cli, steam_cli
 from gamma_gui.core.backups import state_folder
 from gamma_gui.core.identity import pack_folder
 from gamma_gui.engine import steam_look
 from gamma_gui.engine.shortcuts import SteamError
-from gamma_gui.engine.steam import Entry, look
+from gamma_gui.engine.steam import Adding, Entry, look
 from gamma_gui.engine.steam_look import (
     ART,
     DEFAULT_NAME,
@@ -328,6 +329,18 @@ def test_an_entry_behind_a_link_changes_and_the_link_stays(library: Library) -> 
     assert b"New" in real.read_bytes()
 
 
+def test_a_value_with_a_fraction_does_not_stop_a_change(library: Library) -> None:
+    data = library.file.read_bytes()
+    place = data.index(b"\x01AppName")
+    # A value of type 3 has four bytes, which are no whole number.
+    before = data[:place] + b"\x03Scale\0\x00\x00\xc0\x3f" + data[place:]
+    library.file.write_bytes(before)
+    library.apply(Look(name="New"))
+    assert library.file.read_bytes() == before.replace(
+        b"\x01AppName\0GAMMA\0", b"\x01AppName\0New\0"
+    ).replace(b"\x01AppName\0ModOrganizer.exe\0", b"\x01AppName\0New\0")
+
+
 # The pictures.
 
 
@@ -348,6 +361,47 @@ def test_a_picture_replaces_only_the_one_that_the_user_chose(library: Library) -
     # The present file itself is a valid choice for another place.
     library.apply(Look(pictures={"banner": library.grid / f"{NUMBER}p.png"}))
     assert (library.grid / f"{NUMBER}.png").read_bytes() == PNG
+
+
+def test_a_failure_puts_a_linked_picture_back(
+    library: Library, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    own = write(tmp_path / "own/cover.png", PNG + b"own")
+    links = {
+        "cover": (library.grid / f"{NUMBER}p.png", str(own)),
+        "banner": (library.grid / f"{NUMBER}.png", os.path.relpath(own, library.grid)),
+        "logo": (library.grid / f"{NUMBER}_logo.png", "gone.png"),
+    }
+    library.grid.mkdir()
+
+    for link, target in links.values():
+        link.symlink_to(target)
+
+    picture = library.picture("new.png", PNG + b"new")
+    plan = prepare(library.entry, Look("New", None, dict.fromkeys(links, picture)))
+    replace_file = Path.replace
+
+    def replace(self: Path, target: Path) -> Path:
+        # The library comes last, so all pictures are gone by then.
+        if target.name == "shortcuts.vdf":
+            raise OSError(28, "No space left on device", str(target))
+
+        return replace_file(self, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "replace", replace)
+
+        with pytest.raises(SteamError, match="nothing was changed"):
+            apply(plan, limit())
+
+    assert {link: os.readlink(link) for link, _ in links.values()} == dict(links.values())
+
+    backup = apply(plan, limit())
+    assert [link.is_symlink() for link, _ in links.values()] == [False] * 3
+    assert {link.read_bytes() for link, _ in links.values()} == {PNG + b"new"}
+    assert own.read_bytes() == PNG + b"own"
+    assert not (library.grid / "gone.png").exists()
+    assert "gone.png" in (backup / "where.txt").read_text()
 
 
 # The icon.
@@ -593,6 +647,40 @@ def test_the_command_hides_the_account_in_an_error(
     assert "nothing was changed" in text
     assert "userdata/…" in text
     assert ACCOUNT not in text
+
+
+BAD = "a\x1b[31m\udcffb"
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [["look", "--cover", BAD], ["look", BAD], ["add"]],
+    ids=["error", "wrong argument", "failed add"],
+)
+def test_the_command_shows_no_control_characters(
+    library: Library,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    arguments: list[str],
+) -> None:
+    root = library.home.install.anomaly.parent
+
+    if arguments == ["add"]:
+        root = root.rename(tmp_path / BAD)
+        monkeypatch.setattr(steam_cli, "Adding", partial(Adding, limit=0.1, pause=0.02))
+
+    monkeypatch.setattr("sys.argv", ["gamma-gui", "steam", *arguments, "--root", str(root)])
+
+    try:
+        assert cli.main() == 1
+    except SystemExit as error:
+        assert error.code == 2
+
+    text = capsys.readouterr().err
+    assert r"a\x1b[31m\xffb" in text
+    assert "\x1b" not in text
+    assert text.endswith("\n")
 
 
 def test_the_command_waits_only_in_a_terminal(

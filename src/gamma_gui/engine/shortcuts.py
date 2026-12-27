@@ -11,7 +11,7 @@ from typing import Any
 
 from gamma_gui.core.errors import AppError
 
-_MAP, _TEXT, _NUMBER, _LONG, _END = 0, 1, 2, 7, 8
+_MAP, _TEXT, _NUMBER, _FRACTION, _LONG, _END = 0, 1, 2, 3, 7, 8
 
 
 class SteamError(AppError):
@@ -33,7 +33,7 @@ def parse(data: bytes, start: int = 0) -> tuple[dict[str, Any], int]:
             end = data.index(0, start)
             values[name] = os.fsdecode(data[start:end])
             start = end + 1
-        elif kind in (_NUMBER, 3):
+        elif kind in (_NUMBER, _FRACTION):
             values[name] = struct.unpack_from("<I", data, start)[0]
             start += 4
         elif kind == _LONG:
@@ -91,8 +91,8 @@ def _locate(data: bytes, start: int, path: tuple[bytes, ...], found: list[_Value
             end = _locate(data, start, inner, found)
         elif kind == _TEXT:
             end = data.index(0, start) + 1
-        elif kind in (_NUMBER, _LONG):
-            end = start + (4 if kind == _NUMBER else 8)
+        elif kind in (_NUMBER, _FRACTION, _LONG):
+            end = start + (8 if kind == _LONG else 4)
         else:
             raise ValueError(f"unknown type {kind}")
 

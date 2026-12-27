@@ -36,6 +36,11 @@ def printable(text: str) -> str:
     return UNPRINTABLE.sub(_escape, text)
 
 
+def printable_lines(text: str) -> str:
+    """Return a text of several lines for the screen. Only the ends of its lines stay as they are."""
+    return "\n".join(printable(line) for line in text.split("\n"))
+
+
 def _escape(found: re.Match[str]) -> str:
     number = ord(found[0])
 

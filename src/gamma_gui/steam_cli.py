@@ -8,10 +8,11 @@ from contextlib import contextmanager
 from threading import Event
 
 from gamma_gui.core.install import Install
-from gamma_gui.core.ltx import printable
-from gamma_gui.engine.components import Installer
+from gamma_gui.core.ltx import printable, printable_lines
+from gamma_gui.engine.components import Installer, Loaded
+from gamma_gui.engine.organizer import Organizer, windows_path
 from gamma_gui.engine.shortcuts import SteamError
-from gamma_gui.engine.steam import OPTIONAL, Adding, Organizer, Setup, look, windows_path
+from gamma_gui.engine.steam import OPTIONAL, Adding, Setup, look
 from gamma_gui.engine.steam_look import PICTURES, Look, apply, default_look, prepare, read_present
 from gamma_gui.engine.web import CancelledError
 from gamma_gui.update_cli import agreed
@@ -79,7 +80,8 @@ def _add(install: Install, setup: Setup) -> int:
     if entry is None:
         program = install.gamma.absolute() / "ModOrganizer.exe"
         print(
-            f"Steam did not add the entry. Select Add a Game > Add a Non-Steam Game in Steam, then {program}",
+            "Steam did not add the entry. Select Add a Game > Add a Non-Steam Game in Steam, then "
+            f"{printable(str(program))}",
             file=sys.stderr,
         )
 
@@ -88,6 +90,22 @@ def _add(install: Install, setup: Setup) -> int:
     print("Mod Organizer 2 is in the library of Steam")
 
     return 0
+
+
+def _show_loaded() -> Callable[[Loaded], None]:
+    """Return a function that shows the size of a download in one line of the terminal."""
+    shown = ""
+
+    def show(loaded: Loaded) -> None:
+        nonlocal shown
+        text = f"quartz: {loaded[0] / 1e6:.0f} of {loaded[1] / 1e6:.0f} MB" if loaded else ""
+
+        if text != shown and sys.stderr.isatty():
+            print(f"\r\033[K{text}", end="", flush=True, file=sys.stderr)
+
+        shown = text
+
+    return show
 
 
 def _install_components(setup: Setup, arguments: argparse.Namespace) -> int:
@@ -111,12 +129,14 @@ def _install_components(setup: Setup, arguments: argparse.Namespace) -> int:
 
     with _on_interrupt(installer.cancelled.set):
         report = installer.run(
-            lambda name: print(f"component: {name}", flush=True), optional=arguments.optional
+            lambda name: print(f"component: {name}", flush=True),
+            optional=arguments.optional,
+            watch=_show_loaded(),
         )
 
     for name, text in report.failed.items():
         note = " The game works without it" if name == OPTIONAL else ""
-        print(f"failed: {name}.{note}\n{text}", file=sys.stderr)
+        print(printable_lines(f"failed: {name}.{note}\n{text}"), file=sys.stderr)
 
     if report.error:
         raise report.error

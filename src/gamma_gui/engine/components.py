@@ -24,6 +24,14 @@ from gamma_gui.engine.web import CancelledError
 
 _LINES = 8
 _POLL = 0.1
+# The only large files: two service packs of Windows 7, of which quartz needs one library each.
+_LARGE_FILES = {
+    "win7sp1/windows6.1-KB976932-X86.exe": 563_934_504,
+    "win7sp1/windows6.1-KB976932-X64.exe": 947_070_088,
+}
+
+# The loaded and the total bytes of a running download, or nothing.
+Loaded = tuple[int, int] | None
 
 
 @dataclass
@@ -47,6 +55,39 @@ def _last_lines(file: IO[bytes]) -> str:
     return re.sub(r"userdata/\d+", "userdata/…", "\n".join(lines[-_LINES:]))
 
 
+def _cache() -> Path:
+    """Return the cache of winetricks, from the same variables that it reads."""
+    if folder := os.environ.get("W_CACHE"):
+        return Path(folder)
+
+    if folder := os.environ.get("WINETRICKS_DIR"):
+        return Path(folder) / "cache"
+
+    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "winetricks"
+
+
+def _read_loaded() -> Loaded:
+    """Return how much of the large files is there, while one of them is on its way."""
+    loaded, runs = 0, False
+
+    for name, total in _LARGE_FILES.items():
+        path = _cache() / name
+
+        try:
+            size = path.stat().st_size
+        except OSError:
+            continue
+
+        # aria2c can reserve the whole space at the start, so the size says nothing beside its file.
+        if path.with_name(f"{path.name}.aria2").exists():
+            return None
+
+        runs = runs or 0 < size < total
+        loaded += size
+
+    return (loaded, sum(_LARGE_FILES.values())) if runs else None
+
+
 class Installer:
     """Run protontricks for one component after the other."""
 
@@ -56,8 +97,17 @@ class Installer:
         self._patience = patience
         self.cancelled = Event()
 
-    def run(self, show: Callable[[str], None] = lambda _name: None, *, optional: bool = False) -> Report:
-        """Install the missing components. ``optional`` asks for the optional one, also alone."""
+    def run(
+        self,
+        show: Callable[[str], None] = lambda _name: None,
+        *,
+        optional: bool = False,
+        watch: Callable[[Loaded], None] = lambda _loaded: None,
+    ) -> Report:
+        """Install the missing components. ``optional`` asks for the optional one, also alone.
+
+        ``watch`` gets the size of a large download again and again, and nothing when it ends.
+        """
         present = self._entry.components
         names = [name for name in COMPONENTS if name not in present]
 
@@ -95,7 +145,9 @@ class Installer:
                 # The file of vcrun2022 changes under its address, so only here a changed hash is fine.
                 # Without -q, winetricks asks about a changed hash, gets no answer and stops.
                 quiet = ["-q"] if name == "vcrun2022" else []
-                self._call(output, str(self._entry.number), *quiet, name)
+                look_at = (lambda: watch(_read_loaded())) if name == "quartz" else None
+                self._call(output, str(self._entry.number), *quiet, name, watch=look_at)
+                watch(None)
 
                 if name not in self._entry.components and not self.cancelled.is_set():
                     report.failed[name] = _last_lines(output)
@@ -121,7 +173,7 @@ class Installer:
             start_new_session=True,
         )
 
-    def _call(self, output: IO[bytes], *arguments: str) -> int:
+    def _call(self, output: IO[bytes], *arguments: str, watch: Callable[[], None] | None = None) -> int:
         tool = self._start(output, *arguments)
 
         while True:
@@ -130,6 +182,8 @@ class Installer:
             except subprocess.TimeoutExpired:
                 if self.cancelled.is_set():
                     self._stop(tool)
+                elif watch:
+                    watch()
 
     def _stop(self, tool: subprocess.Popen[bytes]) -> None:
         os.killpg(tool.pid, signal.SIGINT)
@@ -193,6 +247,7 @@ class SteamWork:
         # What runs now: "add", "look", the name of a component, or nothing.
         self.step = ""
         self.report: Report | None = None
+        self.loaded: Loaded = None
         self.error: Exception | None = None
         # The folder with the old files, after a change of the look.
         self.backup: Path | None = None
@@ -242,6 +297,9 @@ class SteamWork:
         def show(name: str) -> None:
             self.step = name
 
+        def watch(loaded: Loaded) -> None:
+            self.loaded = loaded
+
         def action() -> None:
             setup = look(self.install)
 
@@ -250,7 +308,7 @@ class SteamWork:
 
             installer = Installer(setup.entry)
             installer.cancelled = self._cancelled
-            self.report = installer.run(show, optional=optional)
+            self.report = installer.run(show, optional=optional, watch=watch)
             self.error = self.report.error
 
         self._run("components", action)

@@ -10,7 +10,7 @@ from pathlib import Path
 from gamma_gui.config import Config
 from gamma_gui.core.errors import AppError
 from gamma_gui.core.install import Install
-from gamma_gui.core.ltx import printable
+from gamma_gui.core.ltx import printable, printable_lines
 from gamma_gui.engine.apply import LostFilesError, Result, Update, pending
 from gamma_gui.engine.changes import Plan
 from gamma_gui.engine.check import Check
@@ -139,8 +139,8 @@ def _print_blocked(check: Check, skip: list[str]) -> bool:
     blocked = [problem for problem in check.blocked if problem.folder not in skip]
 
     for problem in blocked:
-        print(f"no file: {printable(problem.folder)}: {problem.reason}", file=sys.stderr)
-        print(f"  {problem.page}", file=sys.stderr)
+        print(printable_lines(f"no file: {problem.folder}: {problem.reason}"), file=sys.stderr)
+        print(f"  {printable(problem.page)}", file=sys.stderr)
 
         if isinstance(problem.reason, OtherFileError):
             print("  to use this file anyway: --use-other NAME", file=sys.stderr)
@@ -151,7 +151,7 @@ def _print_blocked(check: Check, skip: list[str]) -> bool:
 
     if blocked:
         print(
-            f"Download these files in the browser to {download_folder()} and run the command again, "
+            f"Download these files in the browser to {printable(str(download_folder()))} and run the command again, "
             "or leave a mod out with --skip NAME",
             file=sys.stderr,
         )

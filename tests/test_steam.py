@@ -1,6 +1,7 @@
 """The setup of Steam, with stand-ins for Steam and protontricks."""
 
 import os
+import re
 import shutil
 import signal
 import struct
@@ -22,8 +23,9 @@ from gamma_gui.core.guard import RunningPrograms
 from gamma_gui.core.install import Install
 from gamma_gui.engine import components, steam
 from gamma_gui.engine.components import Installer, Report, SteamWork
+from gamma_gui.engine.organizer import Organizer, windows_path
 from gamma_gui.engine.shortcuts import SteamError
-from gamma_gui.engine.steam import COMPONENTS, Adding, Entry, Organizer, look, windows_path
+from gamma_gui.engine.steam import COMPONENTS, Adding, Entry, look
 
 ACCOUNT, OTHER_ACCOUNT = "11223344", "55667788"
 NUMBER = 3183997697
@@ -50,6 +52,14 @@ if "-c" in sys.argv:
     if (home / "broken").exists(): print("no Proton for userdata/ACCOUNT/config"); sys.exit(1)
     sys.exit(0)
 name = sys.argv[-1]
+if name == "quartz" and (home / "download").exists():
+    folder = pathlib.Path(os.environ["W_CACHE"]) / "win7sp1"
+    folder.mkdir(parents=True, exist_ok=True)
+    for bits, size in ("X86", 563934504), ("X64", 947070088):
+        with open(folder / f"windows6.1-KB976932-{bits}.exe", "wb") as file:
+            for part in size // 2, size:
+                file.truncate(part)
+                time.sleep(0.4)
 if (home / "slow").exists():
     prefix = home / ".local/share/Steam/steamapps/compatdata" / sys.argv[1] / "pfx"
     # A deaf child ignores the interrupt, as a program in the prefix can do.
@@ -127,7 +137,9 @@ class Home:
         return entry
 
     def set_folder(self, value: str) -> None:
-        text = f"[General]\r\nselected_profile=@ByteArray(Main)\r\ngamePath={value}\r\n"
+        text = (
+            f"[General]\r\nselected_profile=@ByteArray(Main)\r\ngamePath={value}\r\n[customExecutables]\r\n"
+        )
         write(self.install.gamma / "ModOrganizer.ini", text.encode())
 
     def calls(self, name: str) -> list[str]:
@@ -590,6 +602,30 @@ def test_the_command_does_the_steps(
     assert "failed: cmd" in text
     assert ACCOUNT not in text
     assert "rivate" not in text
+
+
+def test_the_size_of_a_running_download_is_shown(
+    home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cache = tmp_path / "winetricks"
+    monkeypatch.setenv("W_CACHE", str(cache))
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+    home.add(home.entry())
+    entry = home.prefix(log="".join(f"{name}\n" for name in COMPONENTS if name != "quartz"))
+    (home.path / "download").touch()
+
+    assert run(monkeypatch, home, "components", "--yes") == 0
+    shown = re.findall(r"quartz: (\d+ of \d+) MB", capsys.readouterr().err)
+    # Between the files and after them, winetricks unpacks. Nothing is on its way then.
+    assert shown == ["282 of 1511", "1037 of 1511"]
+
+    # This tool can reserve the whole space at the start, so the size of the file says nothing.
+    for name in ("X86", "X64"):
+        write(cache / f"win7sp1/windows6.1-KB976932-{name}.exe.aria2", b"")
+
+    (entry.prefix / "pfx/winetricks.log").unlink()
+    assert run(monkeypatch, home, "components", "--yes") == 0
+    assert "of 1511" not in capsys.readouterr().err
 
 
 def test_the_command_ends_when_steam_does_not_answer(

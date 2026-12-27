@@ -14,16 +14,18 @@ from gamma_gui.core.catalog import Catalog
 from gamma_gui.core.errors import AppError, explain
 from gamma_gui.core.guard import GameRunningError, running_programs
 from gamma_gui.core.install import Install
+from gamma_gui.core.menus import MissingToolError
 from gamma_gui.core.save import ChangedOnDiskError
 from gamma_gui.core.settings import Settings
 from gamma_gui.core.transfer import Import, ImportPlan, export_settings
 from gamma_gui.engine.components import SteamWork
 from gamma_gui.engine.install import new_cache
+from gamma_gui.engine.organizer import did_run
 from gamma_gui.engine.verify import open_cache
 from gamma_gui.engine.web import Client
 from gamma_gui.engine.work import Phase, Work
 from gamma_gui.i18n import LANGUAGES, Translator
-from gamma_gui.ui.gamma import GammaPage, InstallPage, needs_first_start
+from gamma_gui.ui.gamma import GammaPage, InstallPage, is_complete, needs_first_start
 from gamma_gui.ui.presets import PresetsPage
 from gamma_gui.ui.reshade import ReshadePage
 from gamma_gui.ui.settings import SettingsPage
@@ -49,6 +51,8 @@ class MainWindow(Adw.ApplicationWindow):
         self._translate = translate = Translator(config.language)
         self.catalog = catalog
         self._close_after_work = False
+        # Why the settings of a complete install are not readable.
+        self._failure: Exception | None = None
         self._settings_page: SettingsPage | None = None
         self._presets_page: PresetsPage | None = None
         self._reshade_page: ReshadePage | None = None
@@ -222,6 +226,7 @@ class MainWindow(Adw.ApplicationWindow):
             before_write=self._settle_changes,
             started=self._remember_folders,
             reload=None if self.catalog else partial(self._load, self.work.install),
+            failure=None if self.catalog else self._failure,
         )
         self._stack.add_titled_with_icon(
             self._gamma_page, "gamma", "GAMMA", "software-update-available-symbolic"
@@ -402,6 +407,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._update_bar()
 
     def _load(self, install: Install) -> None:
+        self._failure = None
         self._leave_pages()
         self._view.set_content(
             Adw.StatusPage(
@@ -428,6 +434,11 @@ class MainWindow(Adw.ApplicationWindow):
 
         if self.work.phase in (Phase.UNFINISHED, Phase.WORKING) or needs_first_start(install):
             self.catalog = None
+            self._show_gamma_only()
+        elif is_complete(install) and (isinstance(error, MissingToolError) or not did_run(install)):
+            # Other folders do not help here, and the user still needs the steps of Steam.
+            self.catalog = None
+            self._failure = error
             self._show_gamma_only()
         else:
             self.work = None

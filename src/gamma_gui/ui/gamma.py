@@ -45,15 +45,14 @@ def _open_page(widget: Gtk.Widget, url: str) -> None:
     Gtk.UriLauncher(uri=url).launch(root if isinstance(root, Gtk.Window) else None, None, None)
 
 
+def is_complete(install: Install) -> bool:
+    """Whether the folder holds a GAMMA with Mod Organizer, also before its first start."""
+    return (install.gamma / REVISION).is_file() and (install.gamma / "ModOrganizer.exe").is_file()
+
+
 def needs_first_start(install: Install) -> bool:
     """Whether Mod Organizer has to run one time before the app can read the settings."""
-    folder = install.gamma
-
-    return (
-        (folder / REVISION).is_file()
-        and (folder / "ModOrganizer.exe").is_file()
-        and not (folder / "ModOrganizer.ini").is_file()
-    )
+    return is_complete(install) and not (install.gamma / "ModOrganizer.ini").is_file()
 
 
 class GammaPage(Adw.Bin):
@@ -68,10 +67,12 @@ class GammaPage(Adw.Bin):
         before_write: Callable[[Callable[[], None]], None],
         started: Callable[[], None],
         reload: Callable[[], None] | None,
+        failure: Exception | None = None,
     ) -> None:
         """``before_write`` settles unsaved changes, then calls its argument.
 
-        ``reload`` shows the pages of the settings, if the window does not have them yet.
+        ``reload`` shows the pages of the settings, if the window does not have them yet. ``failure`` is the
+        reason why the last try did not work.
         """
         super().__init__()
         self._steam = steam
@@ -80,6 +81,7 @@ class GammaPage(Adw.Bin):
         self._before_write = before_write
         self._started = started
         self._reload = reload
+        self._failure = failure
         self._timer = 0
         # The mods without a file that the user leaves out, and the removed mods that stay.
         self._skip: set[str] = set()
@@ -99,6 +101,9 @@ class GammaPage(Adw.Bin):
 
         if self._work.error:
             box.append(self._build_error(self._work.error))
+
+        if self._failure and self._work.phase is not Phase.WORKING:
+            box.append(self._build_failure(self._failure))
 
         match self._work.phase:
             case Phase.WORKING:
@@ -145,6 +150,20 @@ class GammaPage(Adw.Bin):
 
         return group
 
+    def _build_failure(self, failure: Exception) -> Gtk.Widget:
+        group = Adw.PreferencesGroup()
+        row = self._row(
+            self._translate("The settings of the game are not readable"), explain(failure, self._translate)
+        )
+        row.add_prefix(Gtk.Image(icon_name="dialog-warning-symbolic"))
+
+        if self._reload:
+            row.add_suffix(self._button("Try again", self._reload))
+
+        group.add(row)
+
+        return group
+
     # The states.
 
     def _add_steam(self, box: Gtk.Box) -> None:
@@ -161,7 +180,8 @@ class GammaPage(Adw.Bin):
                 self._translate,
                 can_start=lambda: not work.writes and work.phase is not Phase.UNFINISHED,
                 # During an update, the window shows only this page.
-                reload=None if is_busy else self._reload,
+                # After a failure, only the user tries again. The page would otherwise load without an end.
+                reload=None if is_busy or self._failure else self._reload,
             )
         )
 

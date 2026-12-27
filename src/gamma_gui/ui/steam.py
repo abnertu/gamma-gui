@@ -8,8 +8,9 @@ from gi.repository import Adw, Gdk, GLib, Gtk
 from gamma_gui.core.errors import AppError, explain
 from gamma_gui.engine import steam
 from gamma_gui.engine.components import SteamWork
+from gamma_gui.engine.organizer import Organizer, windows_path
 from gamma_gui.engine.shortcuts import SteamError
-from gamma_gui.engine.steam import OPTIONAL, Entry, Organizer, Setup
+from gamma_gui.engine.steam import OPTIONAL, Entry, Setup
 from gamma_gui.engine.steam_look import Plan
 from gamma_gui.i18n import Translator
 from gamma_gui.ui.steam_look import LookDialog
@@ -24,6 +25,12 @@ def _plain_row(title: str, text: str) -> Adw.ActionRow:
     row.set_subtitle(text)
 
     return row
+
+
+def _show_step(work: SteamWork) -> str:
+    loaded = work.loaded
+
+    return f"{work.step}  {loaded[0] / 1e6:.0f} / {loaded[1] / 1e6:.0f} MB" if loaded else work.step
 
 
 class SteamSteps(Adw.Bin):
@@ -52,6 +59,7 @@ class SteamSteps(Adw.Bin):
         self._expanded = bool(work.backup)
         self._shown: object = None
         self._timer = 0
+        self._size: Gtk.Label | None = None
         self._look()
         # A hidden page needs no timer, and a page that is gone must not keep one.
         self.connect("map", self._on_map)
@@ -88,7 +96,12 @@ class SteamSteps(Adw.Bin):
 
         if state != self._shown:
             self._shown = state
+            self._size = None
             self.set_child(self._build(setup))
+
+        if self._size:
+            # The size changes all the time. A new page for it would take the focus and a press of "Cancel".
+            self._size.set_label(_show_step(work))
 
         if self._reload and setup.organizer is not Organizer.NEW and self._is_readable():
             GLib.idle_add(self._reload)
@@ -258,14 +271,20 @@ class SteamSteps(Adw.Bin):
         if setup.has_prefix:
             return self._step("Proton is ready", setup.proton, done=True)
 
-        row = self._step(
-            "Start Mod Organizer 2 one time",
-            self._translate(
-                "Cancel its first window, because it needs the components of the next step. Steam chooses "
-                "Proton itself. For another version, open the properties of the entry in Steam, then "
-                "Compatibility."
-            ),
+        translate = self._translate
+        first = (
+            translate("Cancel its first window, because it needs the components of the next step.")
+            if setup.organizer is Organizer.NEW
+            else translate(
+                "Close it when its window opens, because the next step needs it closed. If it asks about nxm "
+                "links, select “No, don't ask again”."
+            )
         )
+        proton = translate(
+            "Steam chooses Proton itself. For another version, open the properties of the entry in Steam, "
+            "then Compatibility."
+        )
+        row = self._step("Start Mod Organizer 2 one time", f"{first}\n{proton}")
 
         if setup.entry:
             row.add_suffix(self._start_button(setup))
@@ -298,7 +317,8 @@ class SteamSteps(Adw.Bin):
 
         if runs:
             if work.step != "components":
-                row.add_suffix(Gtk.Label(label=work.step, css_classes=["dim-label"]))
+                self._size = Gtk.Label(label=_show_step(work), css_classes=["dim-label", "numeric"])
+                row.add_suffix(self._size)
 
             row.add_suffix(Adw.Spinner())
             row.add_suffix(self._button("Cancel", work.cancel))
@@ -320,7 +340,7 @@ class SteamSteps(Adw.Bin):
 
     def _build_organizer(self, setup: Setup) -> Adw.ActionRow:
         translate = self._translate
-        folder = steam.windows_path(self._install.anomaly)
+        folder = windows_path(self._install.anomaly)
 
         if setup.organizer is Organizer.READY:
             return self._step("Mod Organizer 2 uses the right folder", folder, done=True)
@@ -338,7 +358,7 @@ class SteamSteps(Adw.Bin):
                 translate(
                     "Start it again and choose a portable instance. The folder of the game is {}, and the "
                     "folder of the instance is {}. Leave the rest as it is."
-                ).format(folder, steam.windows_path(self._install.gamma)),
+                ).format(folder, windows_path(self._install.gamma)),
             )
 
         row.add_suffix(self._copy_button(folder))
