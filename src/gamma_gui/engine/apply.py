@@ -128,6 +128,7 @@ class Update:
         self._cache = comparer.folder
         self._client = client
         self._progress = progress
+        self._note = client.journal.note
         self._mods = self._install.gamma / "mods"
         self._repos = {name: Repo(name, self._cache) for name in REPOS}
         self._job: Job
@@ -292,6 +293,7 @@ class Update:
                     self._step()
                     self._carry_options(folder)
                     self._move(self._mods / folder, self._backup(self._install.gamma) / "mods" / folder)
+                    self._note("GAMMA does not use {} any more. It is in the backup", folder)
 
                 self._stage_files(self._install.gamma, plan.loose)
                 self._place_files(self._mods, plan.loose, plan.own.get("/", []), [])
@@ -304,12 +306,14 @@ class Update:
 
         self._write_copy()
         self._step()
+        self._note("Merging the settings")
         personal = self._write_personal()
 
         return self._complete(plan, personal)
 
     def _complete(self, plan: Plan, personal: Personal) -> Result:
         """Read the new files again, then drop the job."""
+        self._note("Reading the new files again")
         # The files must be on the disk before the record says so.
         os.sync()
         revision = self._job.commits[DEFINITION]
@@ -373,6 +377,7 @@ class Update:
                 continue
 
             copy = target / place
+            self._note("Your file goes to the backup: {}", copy)
             copy.parent.mkdir(parents=True, exist_ok=True)
 
             if source.is_file():
@@ -404,6 +409,7 @@ class Update:
             return
 
         self._progress("organizer", 0, 1)
+        self._note("Unpacking {}", ORGANIZER_ARCHIVE)
         unpacked = gamma / STAGING / "organizer"
         unpacked.mkdir(parents=True)
         extract(self._cache / ORGANIZER_ARCHIVE, unpacked, (), self._is_stopped)
@@ -450,6 +456,7 @@ class Update:
                         self._swap(folder, plan.own.get(folder, []))
                         self._job.done.append(folder)
                         self._save_job()
+                        self._note("Built {}", folder)
                 finally:
                     for work in works:
                         work.cancel()
@@ -485,6 +492,7 @@ class Update:
 
         for name, wanted in entries.items():
             unpacked.mkdir(parents=True)
+            self._note("Unpacking {}", name)
             extract(self._cache / name, unpacked, () if whole else wanted, self._is_stopped)
 
             for entry, places in wanted.items():
@@ -556,6 +564,9 @@ class Update:
         backup = self._backup(self._install.gamma) / "mods" if base == self._mods else self._backup(base)
         self._keep(base, own, backup)
         staging = (self._install.gamma if base == self._mods else base) / STAGING / "files"
+
+        if files:
+            self._note("Writing {} files into {}", len(files), base)
 
         for number, path in enumerate(files, 1):
             target = find_without_case(base, path) or base / path

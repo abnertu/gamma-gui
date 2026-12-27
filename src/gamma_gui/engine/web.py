@@ -12,6 +12,7 @@ from typing import IO
 from urllib.request import Request
 
 from gamma_gui.core.errors import AppError
+from gamma_gui.engine.journal import Journal
 
 _TIMEOUT = 30
 
@@ -58,6 +59,8 @@ class Client:
     # The seconds before a second try. Each further try waits longer.
     patience: float = 1.0
     cancelled: threading.Event = field(default_factory=threading.Event)
+    # Each part of the work has the client, so its steps come together here.
+    journal: Journal = field(default_factory=Journal)
 
     def __post_init__(self) -> None:
         self._opener = urllib.request.build_opener(_Redirects)

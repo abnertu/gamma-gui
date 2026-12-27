@@ -42,6 +42,8 @@ CALLS |= {
     "WrongFileError": 0,
     "HiddenFilesError": 0,
     "_do": 1,
+    "note": 0,
+    "_note": 0,
     "PresetError": 0,
     "ChangedOnDiskError": 0,
 }

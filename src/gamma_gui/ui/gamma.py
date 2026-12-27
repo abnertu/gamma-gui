@@ -13,12 +13,14 @@ from gamma_gui.engine.apply import LostFilesError, Result
 from gamma_gui.engine.changes import Plan
 from gamma_gui.engine.check import Check, Problem
 from gamma_gui.engine.components import SteamWork
+from gamma_gui.engine.download import OtherFileError
 from gamma_gui.engine.moddb import ModDBStoppedError, TooManyRequestsError, clock_time
 from gamma_gui.engine.space import by_disk
 from gamma_gui.engine.verify import REVISION
 from gamma_gui.engine.web import GoneError, RefusedError
 from gamma_gui.engine.work import Phase, Work
 from gamma_gui.i18n import Translator
+from gamma_gui.ui.log import LogView
 from gamma_gui.ui.steam import SteamSteps
 
 _POLL_MILLISECONDS = 200
@@ -82,6 +84,8 @@ class GammaPage(Adw.Bin):
         # The mods without a file that the user leaves out, and the removed mods that stay.
         self._skip: set[str] = set()
         self._keep: set[str] = set()
+        self._show_details = False
+        self._log: LogView
         self.refresh()
 
     def _stop_timer(self) -> None:
@@ -111,6 +115,9 @@ class GammaPage(Adw.Bin):
                 self._add_rest(box)
             case _:
                 self._add_rest(box)
+
+        if self._work.journal.entries and self._work.phase is not Phase.WORKING:
+            box.append(self._build_log())
 
         clamp = Adw.Clamp(
             child=box, maximum_size=760, margin_top=18, margin_bottom=24, margin_start=16, margin_end=16
@@ -203,6 +210,16 @@ class GammaPage(Adw.Bin):
 
         return group
 
+    def _build_log(self) -> LogView:
+        self._log = LogView(self._work.journal, self._translate, is_open=self._show_details)
+        self._log.connect("notify::expanded", self._on_details)
+
+        return self._log
+
+    def _on_details(self, log: LogView, _: object) -> None:
+        # The page is built again after each step, and an open list has to stay open.
+        self._show_details = log.get_expanded()
+
     def _build_working(self) -> Gtk.Widget:
         translate = self._translate
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=48)
@@ -213,11 +230,12 @@ class GammaPage(Adw.Bin):
         cancel = self._button("Cancel", self._work.cancel, "pill")
         cancel.set_halign(Gtk.Align.CENTER)
 
-        for child in (title, bar, details, news, cancel):
+        for child in (title, bar, details, news, cancel, self._build_log()):
             box.append(child)
 
         def show() -> bool:
             work = self._work
+            self._log.update()
             step, done, total = work.progress
             title.set_label(translate(_STEPS[step]))
             bar.set_fraction(min(done / total, 1) if total else 0)
@@ -316,7 +334,7 @@ class GammaPage(Adw.Bin):
         for problem in problems:
             row = self._row(problem.folder, explain(problem.reason, translate))
             row.add_suffix(self._button("Open the page", partial(_open_page, self, problem.page)))
-            row.add_suffix(self._button("Choose the file…", partial(self._choose_file, problem.folder)))
+            row.add_suffix(self._build_file_button(problem))
             skip = Gtk.CheckButton(
                 label=translate("Skip"), active=problem.folder in self._skip, valign=Gtk.Align.CENTER
             )
@@ -325,6 +343,16 @@ class GammaPage(Adw.Bin):
             group.add(row)
 
         return group
+
+    def _build_file_button(self, problem: Problem) -> Gtk.Button:
+        if isinstance(problem.reason, OtherFileError):
+            return self._button("Use it anyway", partial(self._on_use_other, problem.folder))
+
+        return self._button("Choose the file…", partial(self._choose_file, problem.folder))
+
+    def _on_use_other(self, folder: str) -> None:
+        self._work.use_other(folder)
+        self.refresh()
 
     def _on_mark(self, button: Gtk.CheckButton, names: set[str], name: str) -> None:
         if button.get_active():
@@ -474,7 +502,7 @@ class GammaPage(Adw.Bin):
         for problem in sorted(problems, key=lambda problem: self._reason(problem.reason)):
             inner = self._row(problem.folder, self._reason(problem.reason))
             inner.add_suffix(self._button("Open the page", partial(_open_page, self, problem.page)))
-            inner.add_suffix(self._button("Choose the file…", partial(self._choose_file, problem.folder)))
+            inner.add_suffix(self._build_file_button(problem))
             row.add_row(inner)
 
         return row

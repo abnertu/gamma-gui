@@ -194,6 +194,13 @@ def _add_updates(
             metavar=("NAME", "PATH"),
             help="use a file that you downloaded for a mod whose page the app cannot read",
         )
+        command.add_argument(
+            "--use-other",
+            action="append",
+            default=[],
+            metavar="NAME",
+            help="use the file of a mod although it differs from its page. Repeat it for more mods",
+        )
 
 
 def _install(root: Path | None) -> Install:

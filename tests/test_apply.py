@@ -21,11 +21,14 @@ from gamma_gui.core.settings import Key, Settings
 from gamma_gui.engine import apply
 from gamma_gui.engine.apply import ApplyError, LostFilesError, ProgramRunningError, Result, Update, pending
 from gamma_gui.engine.check import Check
+from gamma_gui.engine.download import OtherFileError
+from gamma_gui.engine.journal import Journal
 from gamma_gui.engine.layout import GUNSLINGER_FOLDER
 from gamma_gui.engine.repos import DEFINITION
 from gamma_gui.engine.space import SpaceError
 from gamma_gui.engine.verify import REVISION, Comparer
 from gamma_gui.engine.web import CancelledError, Client
+from gamma_gui.i18n import Translator
 
 CLOSED = RunningPrograms(game=False, organizer=False)
 
@@ -618,3 +621,60 @@ def test_settings_wait_from_the_last_look_of_an_update(world: World, monkeypatch
     assert errors
     now.save()
     assert Settings.load(world.install).get(Key.parse("user:fov")) == "90"
+
+
+def test_the_journal_names_each_step_and_the_reason_of_a_failure(world: World) -> None:
+    publish_second_version(world)
+    change_as_user(world)
+    world.site.faults = {"/addons/mirror/4/1/abc": 404}
+    check = look(world)
+    client = check.cache.client
+    Update(check.comparer, client, quiet).start(check.plan(["4- New - Di"]), check.installed.record.commits)
+    english = [entry.show(str)[10:] for entry in client.journal.entries]
+
+    for line in (
+        f"New file for {SOUNDS}: sounds-2.zip",
+        "Downloaded and checked: sounds-2.zip",
+        f"Built {SOUNDS}",
+        f"GAMMA does not use {GUNS} any more. It is in the backup",
+        "Reading the new files again",
+    ):
+        assert line in english
+
+    assert english.index("Downloaded and checked: sounds-2.zip") < english.index(f"Built {SOUNDS}")
+    chinese = [entry.show(Translator("zh_TW")) for entry in client.journal.entries]
+    # The reason is an error with its own text, so it needs its own translation.
+    assert any(line[10:].startswith("4- New - Di 沒有檔案：") and "the site" not in line for line in chinese)
+
+
+def test_an_entry_of_the_journal_stays_one_line() -> None:
+    journal = Journal()
+    journal.note("Built {}", "a\nb\udc98")
+    assert journal.entries[0].show(str)[10:] == "Built a\\x0ab\\x98"
+
+
+@pytest.mark.parametrize("chosen", [False, True])
+def test_a_file_that_differs_from_the_page_is_installed_on_request(
+    world: World, tmp_path: Path, *, chosen: bool
+) -> None:
+    publish_second_version(world)
+    folder, other = "4- New - Di", pack({"gamedata/new.ltx": "another file"})
+
+    if chosen:
+        world.site.faults = {"/addons/start/4": 403}
+        check = look(world)
+        check.take_file(folder, write(tmp_path / "picked.zip", other))
+    else:
+        world.site.files["/addons/mirror/4/1/abc"] = other
+        check = look(world)
+
+    assert [problem.folder for problem in check.blocked if isinstance(problem.reason, OtherFileError)] == [
+        folder
+    ]
+    check.use_other(folder)
+    assert check.blocked == []
+    start(world, check)
+    assert (world.install.gamma / "mods" / folder / "gamedata/new.ltx").read_text() == "another file"
+    # The next check must not load the same file again.
+    world.site.faults = {}
+    assert look(world).plan().empty

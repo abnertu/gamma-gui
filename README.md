@@ -10,7 +10,7 @@ Install, update and configure [S.T.A.L.K.E.R. GAMMA](https://github.com/Grokitac
 - Update GAMMA and its mods, and keep your own settings and mods.
 - Each save makes a backup of both settings files first.
 
-GAMMA GUI is not an official part of GAMMA.
+GAMMA GUI is a free fan project. It is not an official product of GSC Game World, which owns S.T.A.L.K.E.R., or of the GAMMA team.
 
 ## Install
 
@@ -65,7 +65,7 @@ If a mod in Mod Organizer 2 holds ReShade files, turn it off first. The game rea
 
 The page `GAMMA` updates GAMMA and its mods. It also takes over an install that `gamma-launcher` made.
 
-1. Select `Check for updates`. The check reads about 390 pages of ModDB with a pause of 2 seconds after each one, so it takes about 15 minutes. It changes nothing in the game.
+1. Select `Check for updates`. The check reads about 390 pages of ModDB with a pause of 2 seconds after each one, so it takes about 15 minutes. It changes nothing in the game. `Details` below the progress bar lists each step.
 2. Look at the list of changes. For a mod that GAMMA does not have any more, you can select `Keep`. The app remembers it, and `Stop keeping` takes it back.
 3. Close the game and Mod Organizer 2.
 4. Select `Download and update`.
@@ -140,4 +140,4 @@ The menus of the mods are Lua scripts. The app runs them to read the options, in
 
 ## License
 
-GAMMA GUI has the [GNU General Public License, version 3](LICENSE). The engine for updates follows the rules of [gamma-launcher](https://github.com/Mord3rca/gamma-launcher) by Mord3rca, which has the same license. Some [ReShade files](src/gamma_gui/reshade/README.md), the [icon](data/README.md) and the [pictures for Steam](src/gamma_gui/art/README.md) come from other projects.
+GAMMA GUI has the [GNU General Public License, version 3](LICENSE). The engine for updates follows the rules of [gamma-launcher](https://github.com/Mord3rca/gamma-launcher) by Mord3rca, which has the same license. Some files come from other projects and keep their own licenses: the [ReShade files](src/gamma_gui/reshade/README.md) have the MIT license or CC0, and the [icon](data/README.md) and the [pictures for Steam](src/gamma_gui/art/README.md) have the GNU Affero General Public License, version 3.

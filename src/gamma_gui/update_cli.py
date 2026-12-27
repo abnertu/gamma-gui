@@ -14,7 +14,7 @@ from gamma_gui.core.ltx import printable
 from gamma_gui.engine.apply import LostFilesError, Result, Update, pending
 from gamma_gui.engine.changes import Plan
 from gamma_gui.engine.check import Check
-from gamma_gui.engine.download import download_folder
+from gamma_gui.engine.download import OtherFileError, download_folder
 from gamma_gui.engine.install import NewInstall, new_cache
 from gamma_gui.engine.moddb import ModDBStoppedError, TooManyRequestsError, clock_time
 from gamma_gui.engine.space import by_disk, require_space
@@ -142,6 +142,9 @@ def _print_blocked(check: Check, skip: list[str]) -> bool:
         print(f"no file: {printable(problem.folder)}: {problem.reason}", file=sys.stderr)
         print(f"  {problem.page}", file=sys.stderr)
 
+        if isinstance(problem.reason, OtherFileError):
+            print("  to use this file anyway: --use-other NAME", file=sys.stderr)
+
         if problem.wanted is None:
             # Without the page, the app cannot know which file is right.
             print("  the app cannot recognize this file. Name it with --file NAME PATH", file=sys.stderr)
@@ -175,6 +178,10 @@ def _get_files(check: Check, client: Client, arguments: argparse.Namespace) -> b
         check.download(show_progress)
         _take_files(check, arguments.file)
         check.take_from(download_folder())
+
+        for problem in [*check.blocked, *check.unread]:
+            if problem.folder in arguments.use_other and isinstance(problem.reason, OtherFileError):
+                check.use_other(problem.folder)
 
     return not _print_blocked(check, arguments.skip)
 

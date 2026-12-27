@@ -266,7 +266,7 @@ options:
 
 ```text
 usage: gamma-gui update [-h] [--root ROOT] [--check] [--keep NAME] [--no-keep NAME] [--yes]
-                        [--skip NAME] [--file NAME PATH]
+                        [--skip NAME] [--file NAME PATH] [--use-other NAME]
 
 options:
   -h, --help        show this help message and exit
@@ -280,12 +280,15 @@ options:
   --yes             do not ask
   --skip NAME       go on without a mod that nobody can download. Repeat it for more mods
   --file NAME PATH  use a file that you downloaded for a mod whose page the app cannot read
+  --use-other NAME  use the file of a mod although it differs from its page. Repeat it for more
+                    mods
 ```
 
 ## `gamma-gui install`
 
 ```text
 usage: gamma-gui install [-h] --root ROOT [--cache CACHE] [--yes] [--skip NAME] [--file NAME PATH]
+                         [--use-other NAME]
 
 options:
   -h, --help        show this help message and exit
@@ -295,6 +298,8 @@ options:
   --yes             do not ask
   --skip NAME       go on without a mod that nobody can download. Repeat it for more mods
   --file NAME PATH  use a file that you downloaded for a mod whose page the app cannot read
+  --use-other NAME  use the file of a mod although it differs from its page. Repeat it for more
+                    mods
 ```
 
 ## `gamma-gui export`

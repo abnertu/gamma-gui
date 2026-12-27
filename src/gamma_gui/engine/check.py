@@ -15,7 +15,7 @@ from gamma_gui.engine.changes import (
     shipped_options,
 )
 from gamma_gui.engine.definition import Mod, read_states
-from gamma_gui.engine.download import Cache, Wanted, WrongFileError
+from gamma_gui.engine.download import Cache, OtherFileError, Wanted, WrongFileError
 from gamma_gui.engine.layout import ADDONS, ANOMALY_ARCHIVE, STATES, Layout, build, read_mods
 from gamma_gui.engine.repos import DEFINITION, REPOS, Repo
 from gamma_gui.engine.space import require_space
@@ -59,6 +59,7 @@ class Check:
         self.cache = cache
         self.repos = {name: Repo(name, cache.folder, site, cache.client.cancelled) for name in REPOS}
         self.comparer = Comparer(install, cache)
+        self._note = cache.client.journal.note
         self.installed: Comparison
         self.commits: dict[str, str] = {}
         self.mods: list[Mod] = []
@@ -73,8 +74,14 @@ class Check:
 
     def compare(self, progress: Progress) -> None:
         """Look at the installed files first. A later fetch can drop the versions that they come from."""
+        self._note("Comparing the installed files with the downloads")
         self.installed = self.comparer.installed(lambda done, total: progress("compare", done, total))
         self.installed.record.save(self.comparer.identity)
+        self._note(
+            "Compared {} files. Folders with differences: {}",
+            len(self.installed.record.files),
+            len(self.installed.differences),
+        )
 
         for name, commit in self.installed.record.commits.items():
             self.repos[name].keep(self.comparer.identity, commit)
@@ -83,11 +90,13 @@ class Check:
         """Load the present definition. Return whether it differs from the installed one."""
         for number, repo in enumerate(self.repos.values()):
             progress("repos", number, len(self.repos))
+            self._note("Loading {} from GitHub", repo.name)
             repo.fetch()
 
         progress("repos", len(self.repos), len(self.repos))
         self.commits = {name: commit for name, repo in self.repos.items() if (commit := repo.commit())}
         self.mods = read_mods(self.repos[DEFINITION], self.commits[DEFINITION]).mods
+        self._note("GAMMA has version {} with {} mods", self.commits[DEFINITION][:8], len(self.mods))
 
         return self.commits != self.installed.record.commits
 
@@ -107,8 +116,10 @@ class Check:
             progress("pages", number, len(self.mods))
 
             try:
-                self.wanted[mod.folder] = self.cache.wanted(mod)
+                self.wanted[mod.folder] = present = self.cache.wanted(mod)
+                self._note("Checked {}: {}", mod.folder, present.name)
             except WebError as error:
+                self._note("Not checked: {}: {}", mod.folder, error)
                 problems.append((mod, Problem(mod.folder, mod.info or mod.url, error)))
 
         progress("pages", len(self.mods), len(self.mods))
@@ -134,6 +145,9 @@ class Check:
         for mod, problem in problems:
             (self.unread if self._known_archive(mod) else self.blocked).append(problem)
 
+        for mod, wanted in self.missing:
+            self._note("New file for {}: {}", mod.folder, wanted.name)
+
     @property
     def download_size(self) -> int:
         """The bytes to download. A file of GitHub has no known size."""
@@ -157,6 +171,7 @@ class Check:
                     self.cache.fetch(wanted, show)
             except AppError as error:
                 self.cache.client.check_cancelled()
+                self._note("No file for {}: {}", mod.folder, error)
                 problem = Problem(mod.folder, wanted.page, error, wanted)
                 # The old file is good enough only if the site does not have the new one.
                 (self.unread if self._usable_after(error, mod) else self.blocked).append(problem)
@@ -180,20 +195,39 @@ class Check:
 
     def take_file(self, folder: str, path: Path) -> None:
         """Copy the file that the user picked for a mod."""
-        problems = next(
-            problems
-            for problems in (self.blocked, self.unread)
-            if any(problem.folder == folder for problem in problems)
-        )
-        problem = next(problem for problem in problems if problem.folder == folder)
+        problems, problem = self._find_problem(folder)
         mod = next(
             mod for mod, _ in [*((mod, None) for mod in self.mods), *self.extra] if mod.folder == folder
         )
         # Without a readable page, the user alone knows which file is right.
         wanted = problem.wanted or Wanted(mod.url, problem.page, path.name)
-        self.cache.adopt(path, wanted)
+
+        try:
+            self.cache.adopt(path, wanted)
+        except OtherFileError as error:
+            problems[problems.index(problem)] = replace(problem, reason=error)
+
+            return
+
         self.wanted[folder] = wanted
         problems.remove(problem)
+
+    def use_other(self, folder: str) -> None:
+        """Take the file of a mod although it differs from the page."""
+        problems, problem = self._find_problem(folder)
+        assert problem.wanted
+        self.cache.use_other(problem.wanted)
+        self.wanted[folder] = problem.wanted
+        problems.remove(problem)
+
+    def _find_problem(self, folder: str) -> tuple[list[Problem], Problem]:
+        problems = next(
+            problems
+            for problems in (self.blocked, self.unread)
+            if any(problem.folder == folder for problem in problems)
+        )
+
+        return problems, next(problem for problem in problems if problem.folder == folder)
 
     def plan(self, skip: Iterable[str] = (), keep: Iterable[str] = (), *, preview: bool = False) -> Plan:
         """Compare the present files with the new version.

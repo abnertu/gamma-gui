@@ -21,10 +21,12 @@ from gamma_gui.core.save import replace_file, sync
 from gamma_gui.engine.archive import is_intact
 from gamma_gui.engine.definition import Mod
 from gamma_gui.engine.moddb import BrowserOnlyError, ModDB, ModDBStoppedError
-from gamma_gui.engine.web import Client, RefusedError, WebError, status_of
+from gamma_gui.engine.web import Client, GoneError, RefusedError, WebError, status_of
 
 _BLOCK = 1024 * 1024
 _ATTEMPTS = 4
+# The end of the name of a file that waits for the choice of the user.
+_OTHER = ".gamma-gui-other"
 
 Progress = Callable[[int, int | None], None]
 
@@ -43,6 +45,21 @@ class Wanted:
     name: str
     size: int | None = None
     md5: str | None = None
+
+
+class OtherFileError(WrongFileError):
+    """A file is intact, but it is not the one that the page names. The user can still take it."""
+
+    def __init__(self, wanted: Wanted, size: int, md5: str) -> None:
+        super().__init__(
+            "The file is intact, but the page names another one. "
+            "Page: {} bytes, MD5 {}. Downloaded: {} bytes, MD5 {}",
+            "?" if wanted.size is None else wanted.size,
+            wanted.md5,
+            size,
+            md5,
+        )
+        self.md5 = md5
 
 
 def file_md5(path: Path, client: Client | None = None) -> str:
@@ -81,14 +98,24 @@ class Cache:
             self._hashes, self._tags = data["hashes"], data["tags"]
         except OSError, ValueError, KeyError, TypeError:
             self._hashes, self._tags = {}, {}
+            data = {}
+
+        # The MD5 of a page, with the one of the file that the user took in its place.
+        self._taken: dict[str, str] = data.get("taken", {})
 
     def _save(self) -> None:
         self._records.parent.mkdir(parents=True, exist_ok=True)
-        replace_file(self._records, json.dumps({"hashes": self._hashes, "tags": self._tags}).encode())
+        replace_file(
+            self._records,
+            json.dumps({"hashes": self._hashes, "tags": self._tags, "taken": self._taken}).encode(),
+        )
 
     def start_run(self) -> None:
         """Begin a new check, which can ask a site again that refused the last one."""
         self._moddb.start_run()
+
+        for path in self.folder.glob(f".*{_OTHER}"):
+            path.unlink()
 
     def wanted(self, mod: Mod) -> Wanted:
         """Return the present file of a mod. This can send a request."""
@@ -154,6 +181,9 @@ class Cache:
                 if self._hashes.get(name, [])[:2] != [state.st_size, state.st_mtime_ns]:
                     todo.append((name, state.st_size, state.st_mtime_ns))
 
+        if todo:
+            self.client.journal.note("Reading {} downloads to check them", len(todo))
+
         with ThreadPoolExecutor(6) as pool:
             hashes = pool.map(lambda item: file_md5(self.folder / item[0], self.client), todo)
 
@@ -167,6 +197,9 @@ class Cache:
     def has(self, wanted: Wanted) -> bool:
         """Whether the cache holds the present file. For a file without a hash, this asks GitHub."""
         path = self.folder / wanted.name
+
+        if wanted.md5 in self._taken and self.md5(wanted.name) == self._taken[wanted.md5]:
+            return True
 
         if not path.is_file() or (wanted.size is not None and path.stat().st_size != wanted.size):
             return False
@@ -195,6 +228,12 @@ class Cache:
     def fetch(self, wanted: Wanted, progress: Progress = lambda _done, _total: None) -> None:
         """Download a file. A stopped download goes on, and the name appears only on a checked file."""
         self.folder.mkdir(parents=True, exist_ok=True)
+
+        if wanted.size:
+            self.client.journal.note("Downloading {} ({})", wanted.name, f"{wanted.size / 1e6:.1f} MB")
+        else:
+            self.client.journal.note("Downloading {}", wanted.name)
+
         # The hash in the name keeps the parts of two versions apart.
         part = self.folder / f".{wanted.name}.{wanted.md5 or 'new'}.part"
 
@@ -212,7 +251,7 @@ class Cache:
             except WebError as error:
                 # Only a silent site or its own error is worth a second try.
                 if (
-                    isinstance(error, (RefusedError, BrowserOnlyError, ModDBStoppedError))
+                    isinstance(error, (RefusedError, GoneError, BrowserOnlyError, ModDBStoppedError))
                     or (status_of(error) or 500) < 500
                     or attempt == _ATTEMPTS - 1
                 ):
@@ -220,17 +259,23 @@ class Cache:
 
                 failure = error
 
+            self.client.journal.note("No complete answer for {}. The app tries again", wanted.name)
             self.client.wait(attempt * self.client.patience)
         else:
             raise WebError("the site gives no answer: {}", wanted.url) from failure
 
         try:
             self._check(part, wanted)
+        except OtherFileError:
+            part.replace(self._other(wanted))
+            raise
         except WrongFileError:
             part.unlink()
             raise
 
         self._accept(part, wanted.name)
+
+        self.client.journal.note("Downloaded and checked: {}", wanted.name)
 
         if tag:
             self._tags[wanted.url] = (tag, self.md5(wanted.name))
@@ -279,10 +324,28 @@ class Cache:
             return answer.headers.get("ETag")
 
     def _check(self, path: Path, wanted: Wanted) -> None:
-        right = file_md5(path, self.client) == wanted.md5 if wanted.md5 else is_intact(path)
+        md5 = file_md5(path, self.client) if wanted.md5 else None
 
-        if not right:
+        if wanted.md5 and md5 in (wanted.md5, self._taken.get(wanted.md5)):
+            return
+
+        if not is_intact(path):
             raise WrongFileError("the downloaded file is damaged: {}", wanted.name)
+
+        if md5:
+            raise OtherFileError(wanted, path.stat().st_size, md5)
+
+    def _other(self, wanted: Wanted) -> Path:
+        return self.folder / f".{wanted.name}{_OTHER}"
+
+    def use_other(self, wanted: Wanted) -> None:
+        """Take the last file that differs from its page. This holds until the page names another file."""
+        assert wanted.md5
+        path = self._other(wanted)
+        self._taken[wanted.md5] = file_md5(path, self.client)
+        self._accept(path, wanted.name)
+        self._save()
+        self.client.journal.note("You use a file that differs from its page: {}", wanted.name)
 
     def _accept(self, part: Path, name: str) -> None:
         target = self.folder / name
@@ -305,6 +368,9 @@ class Cache:
             self._check(part, wanted)
             sync(part)
             self._accept(part, wanted.name)
+        except OtherFileError:
+            part.replace(self._other(wanted))
+            raise
         finally:
             part.unlink(missing_ok=True)
 

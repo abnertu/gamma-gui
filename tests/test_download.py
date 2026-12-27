@@ -1,9 +1,11 @@
 """Downloads against a local server that shows the faults of the real sites."""
 
+import hashlib
 import io
 import time
 import zipfile
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -13,9 +15,9 @@ from site_server import Site, serve
 
 from gamma_gui.engine import web
 from gamma_gui.engine.definition import Mod
-from gamma_gui.engine.download import Cache, WrongFileError
+from gamma_gui.engine.download import Cache, OtherFileError, WrongFileError
 from gamma_gui.engine.moddb import BrowserOnlyError, ModDB, ModDBStoppedError, TooManyRequestsError
-from gamma_gui.engine.web import CancelledError, RefusedError, WebError
+from gamma_gui.engine.web import CancelledError, GoneError, RefusedError, WebError
 
 DATA = bytes(range(256)) * 4096
 BRANCH = "https://github.com/a/b/archive/refs/heads/main.zip"
@@ -45,6 +47,10 @@ def pack(text: str) -> bytes:
         file.writestr(zipfile.ZipInfo("gamedata/a.ltx"), text)
 
     return data.getvalue()
+
+
+def file_md5_of(data: bytes) -> str:
+    return hashlib.md5(data, usedforsecurity=False).hexdigest()
 
 
 def names(tmp_path: Path) -> list[str]:
@@ -118,6 +124,44 @@ def test_a_wrong_file_never_gets_the_name(site: Site, tmp_path: Path) -> None:
     assert names(tmp_path) == []
 
 
+def test_an_intact_file_that_differs_from_the_page_waits_for_the_user(site: Site, tmp_path: Path) -> None:
+    files = cache(site, tmp_path)
+    info = site.add(1, "a.zip", pack("page"))
+    wanted = files.wanted(mod(info))
+    site.files["/addons/mirror/1/1/abc"] = other = pack("another file")
+
+    with pytest.raises(OtherFileError) as caught:
+        files.fetch(wanted)
+
+    # Both sides are in the text, so that the user can compare them with the page.
+    text = str(caught.value)
+    assert all(str(value) in text for value in (wanted.size, wanted.md5, len(other), file_md5_of(other)))
+    assert not (tmp_path / "cache/a.zip").exists()
+    assert not files.has(wanted)
+
+    files.use_other(wanted)
+    assert (tmp_path / "cache/a.zip").read_bytes() == other
+    assert names(tmp_path) == ["a.zip"]
+
+    # The choice holds in the next run, and only for the file that the page names now.
+    later = cache(site, tmp_path)
+    assert later.has(wanted)
+    assert not later.has(replace(wanted, md5="0" * 32))
+
+
+def test_a_new_check_drops_a_file_that_nobody_took(site: Site, tmp_path: Path) -> None:
+    files = cache(site, tmp_path)
+    wanted = files.wanted(mod(site.add(1, "a.zip", pack("page"))))
+    site.files["/addons/mirror/1/1/abc"] = pack("another file")
+
+    with pytest.raises(OtherFileError):
+        files.fetch(wanted)
+
+    assert len(names(tmp_path)) == 1
+    files.start_run()
+    assert names(tmp_path) == []
+
+
 def test_a_cut_file_without_a_hash_is_found(site: Site, tmp_path: Path) -> None:
     files = cache(site, tmp_path)
     wanted = files.wanted(Mod("Mod", "Mod", BRANCH, ""))
@@ -165,6 +209,17 @@ def test_requests_are_few_and_slow(site: Site, tmp_path: Path) -> None:
     files.fetch(wanted[1])
     assert site.log[3:] == ["/addons/start/2", "/addons/mirror/2/1/abc"]
     assert all(agent and agent.startswith("gamma-gui/") for agent in site.agents)
+
+
+def test_requests_for_a_file_that_is_gone_are_not_repeated(site: Site, tmp_path: Path) -> None:
+    files = cache(site, tmp_path)
+    wanted = files.wanted(mod(site.add(1, "a.zip", DATA)))
+    site.faults = {"/addons/mirror/1/1/abc": 404}
+
+    with pytest.raises(GoneError):
+        files.fetch(wanted)
+
+    assert site.log.count("/addons/mirror/1/1/abc") == 1
 
 
 def test_requests_leave_out_a_slash_at_the_end(site: Site, tmp_path: Path) -> None:

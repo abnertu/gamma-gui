@@ -14,6 +14,7 @@ from gamma_gui.engine.changes import Plan
 from gamma_gui.engine.check import Check
 from gamma_gui.engine.download import Cache, download_folder
 from gamma_gui.engine.install import NewInstall
+from gamma_gui.engine.journal import Journal
 from gamma_gui.engine.verify import Comparer
 from gamma_gui.engine.web import CancelledError
 
@@ -108,6 +109,11 @@ class Work:
         self.speed.add(done, time.monotonic())
         self.progress = (step, done, total)
 
+    @property
+    def journal(self) -> Journal:
+        """The steps since the last check, or since the start of an install."""
+        return self.cache.client.journal
+
     def _start(self, step: Callable[[], Phase]) -> None:
         self.phase, self.error, self.writes = Phase.WORKING, None, False
         self.cache.client.cancelled.clear()
@@ -115,11 +121,13 @@ class Work:
         def run() -> None:
             try:
                 phase = step()
+                self.journal.note("Finished")
             except Exception as error:
                 # git and 7z can fail as a result of the stop. Any other failure must reach the window.
                 stopped = isinstance(error, CancelledError) or self.cache.client.cancelled.is_set()
                 self.error = None if stopped else error
                 phase = self._resting_phase()
+                self.journal.note(*(("Stopped",) if stopped else ("Stopped by an error: {}", error)))
 
             self.writes = False
             self.phase = phase
@@ -145,6 +153,8 @@ class Work:
 
             return Phase.FOUND
 
+        self.journal.clear()
+        self.journal.note("The check for updates starts")
         self._start(step)
 
     def update(self, skip: set[str], keep: set[str], started: Callable[[], None] = lambda: None) -> None:
@@ -155,6 +165,7 @@ class Work:
 
             return self._update(self.check, skip, keep, started)
 
+        self.journal.note("The update starts")
         self._start(step)
 
     def _update(self, check: Check, skip: set[str], keep: set[str], started: Callable[[], None]) -> Phase:
@@ -191,6 +202,8 @@ class Work:
 
             return self._update(check, set(), set(), started)
 
+        self.journal.clear()
+        self.journal.note("The install starts")
         self._start(step)
 
     def finish(self, skip: Iterable[str] = ()) -> None:
@@ -204,6 +217,7 @@ class Work:
 
             return Phase.DONE
 
+        self.journal.note("The rest of the update starts")
         self._start(step)
 
     def release(self, folder: str) -> None:
@@ -212,6 +226,18 @@ class Work:
         def step() -> Phase:
             assert self.check
             self.check.release([folder])
+            self.plan = self.check.plan(preview=True)
+
+            return Phase.FOUND
+
+        self._start(step)
+
+    def use_other(self, folder: str) -> None:
+        """Take the file of a mod although it differs from the page."""
+
+        def step() -> Phase:
+            assert self.check
+            self.check.use_other(folder)
             self.plan = self.check.plan(preview=True)
 
             return Phase.FOUND
